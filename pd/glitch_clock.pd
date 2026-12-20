@@ -71,7 +71,7 @@
 #X obj 700 480 moses 0;
 #X msg 640 520 0;
 #X obj 760 520 t b f;
-#X text 620 560 host_tick: DAW-driven clock. JUCE schedules the 16th-note index sample-accurately when hosted (metro stays off) \; -1 on transport stop falls back to dry. Free-running metro is only for standalone use.;
+#X text 620 560 host_tick: DAW-driven clock. JUCE schedules the 16th-note index sample-accurately when hosted (metro stays off) \; -1 on transport stop falls back to dry. Indices 16 and up skip the step table: JUCE sends the step value itself on host_fx first (loops longer than 16 steps \, song mode) and the playhead reports the index. Free-running metro is only for standalone use.;
 #X obj 30 300 r seq_length @hv_param 1 16 16;
 #X obj 330 440 t b b;
 #X obj 400 470 del 125;
@@ -219,3 +219,5 @@
 #X connect 94 1 96 0;
 #X connect 96 0 97 0;
 #X connect 97 0 59 0;
+#X obj 560 680 r host_fx;
+#X connect 98 0 54 1;

@@ -8,7 +8,7 @@
 #X obj 160 200 pack f f;
 #X msg 160 230 0 \, \$1 \$2;
 #X obj 160 260 line~;
-#X obj 160 290 clip~ 0 3900;
+#X obj 160 290 clip~ 0 9900;
 #X obj 160 330 vd~ glitchbufL;
 #X obj 320 330 vd~ glitchbufR;
 #X obj 20 330 r glitch_fx;

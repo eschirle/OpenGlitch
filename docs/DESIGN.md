@@ -23,20 +23,42 @@ on the next build.
 
 JUCE drives the sequencer everywhere. When a DAW timeline is present the Pd
 metro is switched off and every 16th note is derived from `ppqPosition` and
-scheduled sample-accurately into the Heavy context (`host_tick`), so the grid
-locks to the DAW bar and follows loops, relocates and tempo changes. Step 1
-is always the start of a bar; on transport stop the engine falls back to
-clean dry. Without a timeline a virtual transport free-runs, so swing, chaos
+scheduled sample-accurately into the Heavy context, so the grid locks to
+the DAW bar and follows loops, relocates and tempo changes. Step 1 is always
+the start of a bar; on transport stop the engine falls back to clean dry.
+
+JUCE also decides *what* plays and when. The arrangement is a list of
+regions (start, length, effect) in musical ticks, 240 per 16th, so 1/32
+(120) and 1/16-triplet (160) edges are exact. On every 16th grid line, and
+at each region edge that falls between grid lines, the engine sends the
+value (effect, dry or Tie to keep the current effect going) on `host_fx`,
+then `host_tick` with an index of 16 or more, each scheduled to the exact
+sample. Indices from 16 up skip the patch's own 16-step table (which
+`host_tick` 0–15 still uses, so the patch works standalone in Pd), and the
+playhead output echoes the index back. The regions come from the active
+loop pattern or, in Song mode, the song. When playback starts inside a
+region (transport start, relocate, loop jump) the engine triggers it at
+once instead of waiting for the next edge. The editor publishes region
+lists to the audio thread through a wait-free triple buffer. Without a timeline a virtual transport free-runs, so swing, chaos
 and spans behave identically in DAWs and standalone.
 
-Swing (0–100%) is sample-accurately scheduled in hosted mode and delays
-odd-step firing in the standalone clock.
+Swing (0–100%) is sample-accurately scheduled. Regions are stored straight
+and played through a piecewise-linear warp within each 8th, so an off-beat
+16th lands late and anything between grid lines moves in proportion. The
+timeline draws the same warp: when swing changes, the off-beat lines and
+the regions snapped to them move together.
+
+Reader effects tap a shared 10 s capture buffer, which caps how long some
+regions can be: TapeStop 2·speed·D, Retrigger D, Reverser D/2 and Stretcher
+D/(1 − speed), where D is 9.9 s. The editor won't let a region be drawn or
+resized past its effect's limit at the current tempo (the length readout
+turns red at MAX); if the tempo drops later, playback cuts the region at
+the limit.
 
 ## Sequencer and effects
 
-Nine effect rows × 16 step columns; only one effect sounds at a time, gated
-in with equal-power crossfades (De-Click, 1–30 ms). Effect indices for the
-`step_1..16` parameters:
+Nine effects; only one sounds at a time, gated in with equal-power
+crossfades (De-Click, 1–30 ms). Effect indices:
 
 | # | Effect | Character | Controls |
 |---|--------|-----------|----------|
@@ -62,8 +84,30 @@ the FX randomiser dices every effect knob and output strip, with a non-zero
 Seed making rolls reproducible and advancing per press. The Delay's bus
 input (not its wet output) is gated, so its tail rings out past the step.
 
-**Patterns:** 16 banks, per-pattern length (1–16 steps) for odd meters and
-polymeter, and MIDI notes 36–51 (C1–D#2) switch banks live. Edits always
+**Modes:** `seq_mode` (automatable) picks **Loop** or **Song**. Loop plays
+the pattern on repeat. Song plays a song-long region list (16,384 16ths, about 34 minutes at
+120 BPM: 1024 bars of 4/4) where each region sounds once, at its own song position;
+gaps are dry and regions may cross bar lines. Song and pattern regions live
+in the plugin state (`SONG` and `PATTERNS` children holding
+`start:length:effect` strings), not in parameters, so individual steps are
+not automatable. Hosts
+don't report a project's length, so the song length in bars is a setting
+that also grows when playback runs past it.
+
+**Meter:** one time signature for the session, used by both modes. It is
+the DAW's when the host reports one the timeline can show (denominators 2,
+4, 8 or 16, bars up to 64 16ths); otherwise the manual meter from the
+METER menu, which is saved with the session. Playback counts 16ths from
+the song start in any meter, so the meter only groups them: the ruler's
+bars and beats (compound meters such as 6/8 count dotted beats), Song
+mode's zoom, scrolling, song length and bar-wide DICE/CLEAR, Loop mode's
+zoom to whole bars, and the "bar" LFO and Mod Sync rates. Bars are counted
+from the song start with the current meter; meter changes inside a DAW
+project aren't followed bar by bar.
+
+**Patterns (Loop mode):** 16 banks, per-pattern length (1–64 steps, so up
+to 4 bars) for odd meters and polymeter, and MIDI notes 36–51 (C1–D#2)
+switch banks live (ignored in Song mode). Edits always
 record into the active slot; shift-click a slot copies the current pattern
 there; `<` `>` rotate the grid within its length. Four factory templates
 (stutter, buildup, halftime wreck, ambient smear) sit on T1–T4.
@@ -109,11 +153,39 @@ strategy.
 
 ## GUI
 
-The editor recreates the Glitch matrix: click a cell to assign the effect,
-click again to clear, drag to paint, drag across a row to tie a span,
-right-click to erase a column. The playhead lamp and column wash follow the
-sequencer, an LCD shows step and tempo, the bottom panel swaps to the knobs
-of the last-touched effect, and the right-hand strip carries Chaos / Drive /
+The pattern is edited on a timeline (`GlitchTimeline`): a palette of the nine
+effects above one lane, under a ruler labelled with song positions
+(bar.beat in the session meter) and, where there is room, the time in seconds. The SNAP menu
+picks the grid edits snap to: 1/16, 1/32 or 1/16 triplet, or Off, which
+places starts and ends on any tick (a dropped chip or a click still makes
+a 1/16, resizes stop at 1/64, and the arrow keys nudge by 1/64). While
+drawing or resizing, a tag shows the region's length as a note value and
+in ms (e.g. "3/32 · 94 ms"; lengths that aren't a note value show only the
+time). In Loop mode the lane spans the pattern,
+zoomed to fit its length (1–4 bars). In Song mode it is a window onto the
+whole song: 1, 2 or 4 bars on screen, scrolled a bar at a time with the
+arrow buttons (shift: a screen), the mouse wheel or the overview strip under
+the lane, or paged along with the playhead by FOLLOW (scrolling by hand turns
+it off). The Song-mode strip reads FOLLOW, the arrows, ZOOM, BARS.
+DICE and CLEAR act on the bars on screen in Song mode. Drag a palette chip onto the lane to drop that effect on a
+snap line (or onto a region to recolour it), click-drag on empty lane to draw the
+selected effect, drag a region to move it and its edges to resize it.
+Double-click, Delete or the right-click menu removes a region; arrow keys
+nudge the selected one. Edits overwrite: a region dropped inside another
+trims it, and the remainder keeps playing after it.
+
+The lane edits the processor's region lists through the pure functions in
+the `timeline` namespace (`src/Regions.h` holds the shared region
+helpers). A region at the loop start left by the rotate buttons is drawn as
+a continuation of the region that wraps around from the loop end.
+
+Behind the regions the processor's pattern-locked scope draws the peak
+level into the engine (faint ghost) and out of it (coloured by the effect
+playing at each bin), 16 bins per 16th, overwritten each pass; Song mode keeps
+one trace per song 16th, so every bar shows what played there. Ahead of the
+playhead is the previous pass, drawn dimmer. A NOW readout names the
+sounding effect and song position, an LCD shows step and tempo, the bottom
+panel swaps to the knobs of the last-picked effect, and the right-hand strip carries Chaos / Drive /
 Filter / Mix plus Bypass. Everything binds through APVTS attachments. The
 window is resizable (locked aspect ratio, scale persisted in plugin state),
 every control has a tooltip, and clicking the logo opens the About overlay.

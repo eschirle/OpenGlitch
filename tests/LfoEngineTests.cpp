@@ -84,3 +84,14 @@ TEST_CASE ("sweep envelope shapes", "[lfo][sweep]")
     REQUIRE (sweepValue (sweepOff, 0.5) == 0.0);
     REQUIRE (sweepValue (sweepDown, 2.0) == 0.0); // clamped past the span
 }
+
+TEST_CASE ("lfo: bar rates follow the meter", "[lfo][meter]")
+{
+    REQUIRE_THAT (lfo::stepsPerCycle (0), WithinAbs (1.0, 1e-12));           // 1/16
+    REQUIRE_THAT (lfo::stepsPerCycle (3), WithinAbs (8.0, 1e-12));           // 1/2
+    REQUIRE_THAT (lfo::stepsPerCycle (4), WithinAbs (16.0, 1e-12));          // 1 bar of 4/4
+    REQUIRE_THAT (lfo::stepsPerCycle (6), WithinAbs (64.0, 1e-12));          // 4 bars
+    REQUIRE_THAT (lfo::stepsPerCycle (3, 12.0), WithinAbs (8.0, 1e-12));     // note values ignore the meter
+    REQUIRE_THAT (lfo::stepsPerCycle (4, 12.0), WithinAbs (12.0, 1e-12));    // 1 bar of 3/4
+    REQUIRE_THAT (lfo::stepsPerCycle (5, 14.0), WithinAbs (28.0, 1e-12));    // 2 bars of 7/8
+}

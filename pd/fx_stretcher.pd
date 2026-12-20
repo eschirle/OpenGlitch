@@ -13,7 +13,7 @@
 #X msg 160 210 0 \, \$1 \$2;
 #X obj 160 240 line~;
 #X obj 160 270 *~ 0.5;
-#X obj 160 300 clip~ 0 3900;
+#X obj 160 300 clip~ 0 9900;
 #X obj 160 340 vd~ glitchbufL;
 #X obj 320 340 vd~ glitchbufR;
 #X obj 20 340 r glitch_fx;

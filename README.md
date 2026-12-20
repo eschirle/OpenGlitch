@@ -17,10 +17,20 @@ illformed. Under the hood the DSP is a Pure Data patch compiled to C++ with
 
 ## Highlights
 
-- Nine effects on a 9×16 grid — click to place, drag to paint, drag along a
-  row to tie steps into longer spans (a tape stop that winds down over four
-  steps, a reverser that flips a whole bar)
-- 16 pattern banks, switchable live over MIDI (notes 36–51), with
+- Nine effects on a timeline lane: drag an effect onto the bar, drag its
+  edges to make it longer (a tape stop that winds down over four steps, a
+  reverser that flips a whole bar), drag it to move it. Regions snap to
+  1/16, 1/32 or 1/16-triplet lines (or go anywhere with snap off), follow swing, and show their length in
+  notes and milliseconds while you drag
+- Bars and beats follow the DAW's time signature (or a meter you pick when
+  the DAW doesn't report one), including the bar-synced LFO rates
+- Two modes: **Loop** repeats a pattern of up to 64 16ths; **Song** gives every
+  bar of the track its own glitches, so an effect you place on beat 3 of
+  bar 1 plays there once and never repeats. Song mode scrolls (1, 2 or 4
+  bars on screen) and can follow the playhead; the mode is automatable
+- A live waveform behind the regions shows what goes into the engine and
+  what comes out, coloured by the effect playing at each moment
+- 16 pattern banks, switchable live over MIDI (notes 36–51, Loop mode), with
   per-pattern length and swing for odd meters and polymeter loops
 - Chaos, one-click DICE fills, and an FX randomiser with a reproducible seed
 - Two tempo-synced LFOs with a live scope — LFO 2 can modulate LFO 1's rate

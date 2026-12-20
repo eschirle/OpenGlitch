@@ -20,11 +20,14 @@ enum Target { off = 0, chaos, crushBits, crushDrive, crushRate, delayFeedback,
               retrigRate, stretchSpeed, tapestopSpeed,
               lfo1Rate, lfo1Depth, numTargets };
 
-// 16th-note steps per LFO cycle, indexed by the rate choice parameter.
-inline double stepsPerCycle (int rateIndex)
+// 16th-note steps per LFO cycle, indexed by the rate choice parameter
+// (1/16 ... 1/2, then 1, 2 and 4 bars of the session's meter).
+inline double stepsPerCycle (int rateIndex, double sixteenthsPerBar = 16.0)
 {
-    static const double steps[] = { 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0 };
-    return steps[std::clamp (rateIndex, 0, 6)];
+    static const double notes[] = { 1.0, 2.0, 4.0, 8.0 };
+    static const double bars[] = { 1.0, 2.0, 4.0 };
+    const int i = std::clamp (rateIndex, 0, 6);
+    return i < 4 ? notes[i] : bars[i - 4] * sixteenthsPerBar;
 }
 
 // heldRandom is the sample-and-hold value refreshed by the caller on wrap.

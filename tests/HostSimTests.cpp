@@ -2,7 +2,10 @@
 // AudioPlayHead (transport, tempo, ppq) the way a DAW does. This is the layer
 // pluginval and the DSP tests both miss.
 #include <catch2/catch_test_macros.hpp>
+#include <atomic>
+#include <functional>
 #include <set>
+#include <thread>
 
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -21,12 +24,15 @@ struct FakePlayHead : juce::AudioPlayHead
     double bpm = 120.0, ppq = 0.0;
     bool playing = false;
     bool provideBpm = true; // some hosts omit tempo from the process context
+    int meterNumerator = 0, meterDenominator = 0; // 0: no time signature reported
 
     juce::Optional<juce::AudioPlayHead::PositionInfo> getPosition() const override
     {
         juce::AudioPlayHead::PositionInfo info;
         if (provideBpm)
             info.setBpm (bpm);
+        if (meterNumerator > 0)
+            info.setTimeSignature (juce::AudioPlayHead::TimeSignature { meterNumerator, meterDenominator });
         info.setIsPlaying (playing);
         info.setPpqPosition (ppq);
         return info;
@@ -64,11 +70,18 @@ struct Harness
         p->setValueNotifyingHost (p->convertTo0to1 (value));
     }
 
-    void setAllSteps (float v)
+    // The active loop pattern as 16th cells (0 dry, 1..9 effect, 10 Tie),
+    // steps counted from 1. setSteps writes a whole pattern at once: written
+    // one by one, a Tie set before its trigger would have nothing to continue.
+    void setAllSteps (float v) { proc.setLoopCells (std::vector<int> (16, (int) v)); }
+    void setSteps (std::initializer_list<std::pair<int, int>> values)
     {
-        for (int i = 1; i <= 16; ++i)
-            setParam ("step_" + juce::String (i), v);
+        auto cells = proc.getLoopCells();
+        for (const auto& [n, v] : values)
+            cells[(size_t) n - 1] = v;
+        proc.setLoopCells (cells);
     }
+    int step (int n) const { return proc.getLoopCells()[(size_t) n - 1]; }
 
     // Processes one block of `size` samples of the deterministic square-ish
     // 220Hz test tone, appending channel-0/1 data to the given vectors.
@@ -366,12 +379,12 @@ TEST_CASE ("host: switching pattern slots changes the audible grid", "[host][pat
     pumpMessages();
     REQUIRE (h.proc.getActivePattern() == 1);
 
-    // Back to A: the step parameters must reload as the cleared grid.
+    // Back to A: it must reload as the cleared grid.
     h.setParam ("pattern_select", 0.0f);
     pumpMessages();
     REQUIRE (h.proc.getActivePattern() == 0);
     for (int i = 1; i <= 16; ++i)
-        REQUIRE (juce::exactlyEqual (h.proc.apvts.getRawParameterValue ("step_" + juce::String (i))->load(), 0.0f));
+        REQUIRE (h.step (i) == 0);
 
     h.run (0.4);
     std::vector<float> inA;
@@ -381,7 +394,7 @@ TEST_CASE ("host: switching pattern slots changes the audible grid", "[host][pat
     h.setParam ("pattern_select", 1.0f);
     pumpMessages();
     for (int i = 1; i <= 16; ++i)
-        REQUIRE (juce::exactlyEqual (h.proc.apvts.getRawParameterValue ("step_" + juce::String (i))->load(), 7.0f));
+        REQUIRE (h.step (i) == 7);
     h.run (0.2);
     std::vector<float> inB;
     auto outB = h.run (1.0, &inB);
@@ -404,7 +417,7 @@ TEST_CASE ("host: cleared grid survives a state save/load round-trip", "[host][p
     h2.proc.setStateInformation (blob.getData(), (int) blob.getSize());
     pumpMessages();
     for (int i = 1; i <= 16; ++i)
-        REQUIRE (juce::exactlyEqual (h2.proc.apvts.getRawParameterValue ("step_" + juce::String (i))->load(), 0.0f));
+        REQUIRE (h2.step (i) == 0);
 
     h2.playhead.playing = true;
     h2.run (0.4);
@@ -433,13 +446,12 @@ TEST_CASE ("host: LFO on the filter audibly animates a dry grid", "[host][lfo]")
 
 TEST_CASE ("host: tie spans run an effect across beats", "[host][span]")
 {
-    auto runGrid = [] (std::initializer_list<std::pair<int, float>> cells)
+    auto runGrid = [] (std::initializer_list<std::pair<int, int>> cells)
     {
         Harness h;
         h.playhead.playing = true;
         h.setAllSteps (0.0f);
-        for (const auto& [step, v] : cells)
-            h.setParam ("step_" + juce::String (step), v);
+        h.setSteps (cells);
         h.run (0.1);
         return h.run (2.0);
     };
@@ -494,15 +506,15 @@ TEST_CASE ("host: shift rotates the pattern within its length", "[host][shift]")
 {
     Harness h;
     h.setAllSteps (0.0f);
-    h.setParam ("step_1", 3.0f);
+    h.setSteps ({ { 1, 3 } });
     h.setParam ("seq_length", 4.0f);
     h.proc.shiftActivePattern (1);
-    REQUIRE (juce::exactlyEqual (h.proc.apvts.getRawParameterValue ("step_2")->load(), 3.0f));
+    REQUIRE (h.step (2) == 3);
     h.proc.shiftActivePattern (1);
     h.proc.shiftActivePattern (1);
     h.proc.shiftActivePattern (1); // full cycle within length 4: back to the start
-    REQUIRE (juce::exactlyEqual (h.proc.apvts.getRawParameterValue ("step_1")->load(), 3.0f));
-    REQUIRE (juce::exactlyEqual (h.proc.apvts.getRawParameterValue ("step_2")->load(), 0.0f));
+    REQUIRE (h.step (1) == 3);
+    REQUIRE (h.step (2) == 0);
 }
 
 TEST_CASE ("host: 16 pattern banks, midi note 51 selects the last", "[host][pattern]")
@@ -517,71 +529,532 @@ TEST_CASE ("host: 16 pattern banks, midi note 51 selects the last", "[host][patt
 
 #include "PluginEditor.h"
 
-TEST_CASE ("matrix gestures: paint, span-drag, stretch, toggle, erase", "[host][ui]")
+namespace
+{
+constexpr int T16 = glitch::ticksPerSixteenth;
+
+timeline::Limits loopLimits (int lengthSixteenths = 16)
+{
+    timeline::Limits l;
+    l.size = OpenGlitchAudioProcessor::loopTickLimit;
+    l.wrapLength = lengthSixteenths * T16;
+    return l;
+}
+
+timeline::Limits songLimits()
+{
+    timeline::Limits l;
+    l.size = OpenGlitchAudioProcessor::songTickLimit;
+    return l;
+}
+} // namespace
+
+TEST_CASE ("timeline model: leading Ties continue the region wrapping from the loop end", "[ui][timeline]")
+{
+    using namespace timeline;
+    // A span rotated across the loop boundary: steps 15-16 + 1-2 are one tape stop.
+    const auto rs = glitch::regionsFromCells ({ 10, 10, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 10 }, 16);
+    REQUIRE (rs.front().continuation);
+    REQUIRE (rs.front().effect == 1);
+
+    // Untouched by edits elsewhere...
+    REQUIRE (moved (rs, loopLimits(), 4 * T16, 6 * T16).front().continuation);
+    // ...but once the wrapping region changes it stands on its own.
+    const auto recol = recoloured (rs, loopLimits(), 14 * T16, 6);
+    REQUIRE_FALSE (recol.front().continuation);
+    REQUIRE (recol.front().effect == 1);
+}
+
+TEST_CASE ("timeline model: inserting overwrites, trims and keeps the tail", "[ui][timeline]")
+{
+    using namespace timeline;
+    Regions rs;
+    rs = drawn (rs, loopLimits(), 7, 0, 8 * T16);          // gater over the first half bar
+    rs = drawn (rs, loopLimits(), 3, 6 * T16, 2 * T16);    // drawn right-to-left inside it
+    REQUIRE (rs.size() == 3);
+    REQUIRE (rs[0] == Region { 0, 2 * T16, 7, false });
+    REQUIRE (rs[1] == Region { 2 * T16, 4 * T16, 3, false });
+    REQUIRE (rs[2] == Region { 6 * T16, 2 * T16, 7, false }); // the gater's tail retriggers after
+}
+
+TEST_CASE ("timeline model: regions land between 16ths", "[ui][timeline]")
+{
+    using namespace timeline;
+    const int thirtySecond = glitch::snapTicks (glitch::Snap::thirtySecond);
+    const int triplet = glitch::snapTicks (glitch::Snap::sixteenthTriplet);
+    REQUIRE (thirtySecond * 2 == T16);
+    REQUIRE (triplet * 3 == 2 * T16);
+    REQUIRE (snapDown (T16 + 130, thirtySecond) == T16 + 120);
+    REQUIRE (snapNearest (T16 + 50, triplet) == T16 - 80 + triplet); // 320: the third triplet line
+    REQUIRE (snapNearest (T16 + 50, T16) == T16);
+
+    Regions rs;
+    rs = drawn (rs, songLimits(), 6, 5 * thirtySecond, 8 * thirtySecond);
+    REQUIRE (rs.front() == Region { 5 * thirtySecond, 3 * thirtySecond, 6, false });
+    rs = moved (rs, songLimits(), 6 * thirtySecond, 7 * triplet);
+    REQUIRE (rs.front().start == 7 * triplet);
+    REQUIRE (rs.front().length == 3 * thirtySecond);
+}
+
+TEST_CASE ("timeline model: song regions cross bar lines", "[ui][timeline]")
+{
+    using namespace timeline;
+    Regions song;
+    song = drawn (song, songLimits(), 5, 14 * T16, 18 * T16); // reverser from bar 1 beat 4.3 into bar 2
+    REQUIRE (song.size() == 1);
+    REQUIRE (song[0] == Region { 14 * T16, 4 * T16, 5, false });
+    song = moved (song, songLimits(), 15 * T16, 40 * T16);     // grab it anywhere, drop it in bar 3
+    REQUIRE (song[0] == Region { 40 * T16, 4 * T16, 5, false });
+}
+
+TEST_CASE ("timeline model: an effect's longest region stops the edit", "[ui][timeline]")
+{
+    using namespace timeline;
+    auto limits = songLimits();
+    limits.maxLength[5] = 6 * T16; // the reverser may run 6 16ths
+
+    // Drawn too long: stops at the limit.
+    auto rs = drawn ({}, limits, 5, 0, 10 * T16);
+    REQUIRE (rs.front().length == 6 * T16);
+
+    // Its end dragged out: stops at the limit.
+    rs = resized (rs, limits, 0, 0, 9 * T16);
+    REQUIRE (rs.front().end() == 6 * T16);
+
+    // Its start dragged back: the start stops, the end stays.
+    rs = drawn ({}, limits, 5, 8 * T16, 12 * T16);
+    rs = resized (rs, limits, 8 * T16, 0, 12 * T16);
+    REQUIRE (rs.front() == Region { 6 * T16, 6 * T16, 5, false });
+
+    // A long gater recoloured to the reverser is cut to the reverser's limit.
+    rs = recoloured (drawn ({}, limits, 7, 0, 16 * T16), limits, 0, 5);
+    REQUIRE (rs.front().length == 6 * T16);
+}
+
+TEST_CASE ("timeline model: lengths read as music and time", "[ui][timeline]")
+{
+    using timeline::lengthLabel;
+    const auto dot = juce::String::fromUTF8 (" \xc2\xb7 ");
+    REQUIRE (lengthLabel (3 * T16, 120.0) == "3/16" + dot + "375 ms");
+    REQUIRE (lengthLabel (T16 / 2, 120.0) == "1/32" + dot + "63 ms");
+    REQUIRE (lengthLabel (2 * T16 / 3, 120.0) == "1/24" + dot + "83 ms");
+    REQUIRE (lengthLabel (4 * T16, 120.0) == "1/4" + dot + "500 ms");
+    REQUIRE (lengthLabel (20 * T16, 120.0) == "1 bar + 1/4" + dot + "2.50 s");
+    // Bars are the meter's: in 3/4 a bar is 12 16ths.
+    REQUIRE (lengthLabel (12 * T16, 120.0, 12) == "1 bar" + dot + "1.50 s");
+    REQUIRE (lengthLabel (16 * T16, 120.0, 12) == "1 bar + 1/4" + dot + "2.00 s");
+    REQUIRE (lengthLabel (24 * T16, 120.0, 12) == "2 bars" + dot + "3.00 s");
+}
+
+TEST_CASE ("meter: the DAW's time signature wins, else the manual one", "[host][meter]")
 {
     Harness h;
-    StepMatrix matrix (h.proc.apvts);
-    auto step = [&] (int i)
-    {
-        return (int) std::lround (h.proc.apvts.getRawParameterValue ("step_" + juce::String (i))->load());
-    };
-    for (int i = 1; i <= 16; ++i)
-        h.setParam ("step_" + juce::String (i), 0.0f);
+    REQUIRE (h.proc.getMeter() == glitch::Meter { 4, 4 }); // the default
+    REQUIRE_FALSE (h.proc.isMeterFromHost());
 
-    // Plain click paints; clicking again toggles it off.
-    matrix.handlePress (4, 2); // retrigger at step 5
-    matrix.handleRelease();
+    h.proc.setManualMeter ({ 3, 4 });
+    h.run (0.05);
+    REQUIRE (h.proc.getMeter() == glitch::Meter { 3, 4 });
+    REQUIRE (h.proc.getSixteenthsPerBar() == 12);
+
+    // The host reports 7/8: it takes over, stopped or playing.
+    h.playhead.meterNumerator = 7;
+    h.playhead.meterDenominator = 8;
+    h.run (0.05);
+    REQUIRE (h.proc.isMeterFromHost());
+    REQUIRE (h.proc.getMeter() == glitch::Meter { 7, 8 });
+    REQUIRE (h.proc.getManualMeter() == glitch::Meter { 3, 4 });
+
+    // One the timeline can't show (a 32nd-note meter) falls back to the manual one.
+    h.playhead.meterDenominator = 32;
+    h.run (0.05);
+    REQUIRE_FALSE (h.proc.isMeterFromHost());
+    REQUIRE (h.proc.getMeter() == glitch::Meter { 3, 4 });
+
+    // Unsupported manual meters are ignored.
+    h.proc.setManualMeter ({ 5, 3 });
+    h.proc.setManualMeter ({ 33, 8 }); // 66 16ths: longer than a bar may be
+    REQUIRE (h.proc.getManualMeter() == glitch::Meter { 3, 4 });
+
+    // The manual meter is saved with the session; the host's isn't.
+    h.playhead.meterNumerator = 0;
+    h.proc.setManualMeter ({ 6, 8 });
+    juce::MemoryBlock state;
+    h.proc.getStateInformation (state);
+    Harness h2;
+    h2.proc.setStateInformation (state.getData(), (int) state.getSize());
+    REQUIRE (h2.proc.getMeter() == glitch::Meter { 6, 8 });
+}
+
+TEST_CASE ("meter: Song mode's bars follow the meter", "[host][meter][song]")
+{
+    Harness h;
+    h.proc.setManualMeter ({ 3, 4 });
+
+    // DICE and CLEAR act on whole 3/4 bars.
+    std::vector<int> busy (48, 6);
+    h.proc.writeSongCells (0, busy);
+    h.proc.clearSongBars (1, 1);
+    REQUIRE (h.proc.getSongCell (11) != 0);
+    for (int c = 12; c < 24; ++c)
+        REQUIRE (h.proc.getSongCell (c) == 0);
+    REQUIRE (h.proc.getSongCell (24) != 0);
+
+    h.proc.clearSongBars (0, 4);
+    h.setParam ("seq_seed", 7.0f);
+    h.proc.randomizeSongBars (1, 1);
+    bool any = false;
+    for (int c = 0; c < 48; ++c)
+    {
+        if (c < 12 || c >= 24)
+            REQUIRE (h.proc.getSongCell (c) == 0);
+        else
+            any = any || h.proc.getSongCell (c) != 0;
+    }
+    REQUIRE (any);
+
+    // The song holds the same 16ths in any meter, so more bars of 3/4.
+    REQUIRE (h.proc.getMaxSongBars() == OpenGlitchAudioProcessor::songCells / 12);
+    h.proc.setSongBars (5000);
+    REQUIRE (h.proc.getSongBars() == OpenGlitchAudioProcessor::songCells / 12);
+    h.proc.setManualMeter ({ 4, 4 });
+    REQUIRE (h.proc.getSongBars() == OpenGlitchAudioProcessor::songCells / 16);
+}
+
+TEST_CASE ("meter: the timeline zooms and scrolls by the meter's bars", "[host][ui][timeline][meter]")
+{
+    Harness h;
+    GlitchTimeline view (h.proc);
+    h.proc.setManualMeter ({ 7, 8 });
+    h.setParam ("seq_mode", 1.0f);
+    view.refresh();
+    REQUIRE (view.viewCells() == 14);
+    h.proc.setTimelineZoom (2);
+    view.refresh();
+    REQUIRE (view.viewCells() == 28);
+    view.scrollToBar (3);
+    REQUIRE (view.viewStart() == 3 * 14);
+
+    // Loop mode fits whole bars: a 16-step pattern in 7/8 shows two bars.
+    h.setParam ("seq_mode", 0.0f);
+    h.setParam ("seq_length", 16.0f);
+    view.refresh();
+    REQUIRE (view.viewCells() == 28);
+}
+
+TEST_CASE ("timeline gestures edit the loop pattern", "[host][ui][timeline]")
+{
+    Harness h;
+    GlitchTimeline view (h.proc);
+    auto step = [&] (int i) { return h.step (i); };
+    h.setAllSteps (0.0f);
+    view.refresh();
+
+    // Drop a chip on an empty 16th: a one-step region.
+    view.dropEffect (3, 4 * T16 + 100);
     REQUIRE (step (5) == 3);
-    matrix.handlePress (4, 2);
-    matrix.handleRelease();
+    REQUIRE (step (6) == 0);
+
+    // Stretch it to a beat from its right edge.
+    view.resizeRegion (4 * T16, 4 * T16, 8 * T16);
+    REQUIRE (step (5) == 3);
+    for (int i = 6; i <= 8; ++i)
+        REQUIRE (step (i) == 10);
+    REQUIRE (step (9) == 0);
+
+    // Dropping onto an existing region recolours it, keeping its span.
+    view.dropEffect (6, 6 * T16);
+    REQUIRE (step (5) == 6);
+    REQUIRE (step (8) == 10);
+
+    // Move it to the downbeat: the old spot is cleared.
+    view.moveRegion (4 * T16, 0);
+    REQUIRE (step (1) == 6);
+    REQUIRE (step (4) == 10);
     REQUIRE (step (5) == 0);
 
-    // Press empty and drag right: trigger plus ties.
-    matrix.handlePress (4, 2);
-    matrix.handleDrag (5, 2);
-    matrix.handleDrag (6, 2);
-    matrix.handleRelease();
-    REQUIRE (step (5) == 3);
-    REQUIRE (step (6) == 10);
-    REQUIRE (step (7) == 10);
+    // Moves clamp at the end of the bar.
+    view.moveRegion (0, 15 * T16);
+    REQUIRE (step (13) == 6);
+    REQUIRE (step (16) == 10);
 
-    // Press the EXISTING trigger and drag right: stretches, must NOT clear.
-    matrix.handlePress (4, 2);
-    matrix.handleDrag (8, 2); // fast flick skipping columns
-    matrix.handleRelease();
-    REQUIRE (step (5) == 3);
-    for (int i = 6; i <= 9; ++i)
-        REQUIRE (step (i) == 10);
+    // Pull the left edge in.
+    view.resizeRegion (12 * T16, 14 * T16, 16 * T16);
+    REQUIRE (step (13) == 0);
+    REQUIRE (step (15) == 6);
+    REQUIRE (step (16) == 10);
 
-    // Wobble within the pressed cell must not cancel a pending toggle-off.
-    matrix.handlePress (4, 2);
-    matrix.handleDrag (4, 2);
-    matrix.handleRelease();
-    REQUIRE (step (5) == 0); // cleared: it was a click, not a drag
+    // Draw across a region: it is overwritten.
+    view.drawRegion (2, 13 * T16, 16 * T16);
+    REQUIRE (step (14) == 2);
+    REQUIRE (step (16) == 10);
 
-    // Row change mid-drag starts a new block on the other row.
-    matrix.handlePress (0, 2);
-    matrix.handleDrag (1, 2);
-    matrix.handleDrag (2, 6); // jump to gater row
-    matrix.handleDrag (3, 6);
-    matrix.handleRelease();
-    REQUIRE (step (1) == 3);
-    REQUIRE (step (2) == 10);
-    REQUIRE (step (3) == 7);
-    REQUIRE (step (4) == 10);
+    view.removeRegion (15 * T16);
+    for (int i = 1; i <= 16; ++i)
+        REQUIRE (step (i) == 0);
+}
 
-    // Erase clears a column regardless of content.
-    matrix.handleErase (2);
-    REQUIRE (step (3) == 0);
+TEST_CASE ("timeline gestures in Song mode write the song grid", "[host][ui][timeline][song]")
+{
+    Harness h;
+    GlitchTimeline view (h.proc);
+    h.setParam ("seq_mode", 1.0f);
+    REQUIRE (view.isSongMode());
+
+    // Bar 2, beat 3: a crusher dropped there and stretched across the bar line.
+    view.dropEffect (6, (16 + 8) * T16);
+    view.resizeRegion (24 * T16, 24 * T16, 36 * T16);
+    REQUIRE (h.proc.getSongCell (24) == 6);
+    for (int c = 25; c < 36; ++c)
+        REQUIRE (h.proc.getSongCell (c) == 10);
+    REQUIRE (h.proc.getSongCell (36) == 0);
+    REQUIRE (h.proc.getSongCell (8) == 0); // bar 1 untouched: nothing repeats
+
+    // The loop pattern is a separate thing and stays as it was.
+    REQUIRE (h.step (10) == 6); // the demo pattern
+
+    view.removeRegion (30 * T16);
+    for (int c = 0; c < 64; ++c)
+        REQUIRE (h.proc.getSongCell (c) == 0);
+}
+
+TEST_CASE ("timeline gestures snap to the chosen grid and stop at effect limits", "[host][ui][timeline]")
+{
+    Harness h;
+    GlitchTimeline view (h.proc);
+    h.setParam ("seq_mode", 1.0f);
+
+    // 1/32: a chip dropped mid-16th lands on the 32nd it hits.
+    view.setSnap (glitch::Snap::thirtySecond);
+    REQUIRE (h.proc.getTimelineSnap() == glitch::Snap::thirtySecond);
+    view.dropEffect (6, 3 * T16 + 150);
+    REQUIRE (h.proc.getSongRegions().front() == glitch::Region { 3 * T16 + 120, 120, 6, false });
+
+    // Triplets: drawn across three triplet 16ths, two 16ths long.
+    view.setSnap (glitch::Snap::sixteenthTriplet);
+    view.drawRegion (7, 8 * T16, 8 * T16 + 3 * 160);
+    REQUIRE (h.proc.getSongRegions().back() == glitch::Region { 8 * T16, 2 * T16, 7, false });
+
+    // The reverser can't be stretched past what it can play back (at 120 BPM
+    // 4.95 s = 39.6 16ths).
+    const auto most = h.proc.getMaxRegionTicks (5);
+    REQUIRE (most == (std::int32_t) (4950.0 / 125.0 * T16));
+    view.drawRegion (5, 64 * T16, 65 * T16);
+    view.resizeRegion (64 * T16, 64 * T16, 200 * T16);
+    REQUIRE (h.proc.getSongRegions().back().length == most);
+}
+
+TEST_CASE ("timeline gestures with snap Off place regions anywhere", "[host][ui][timeline]")
+{
+    Harness h;
+    GlitchTimeline view (h.proc);
+    h.setParam ("seq_mode", 1.0f);
+
+    view.setSnap (glitch::Snap::off);
+    REQUIRE (h.proc.getTimelineSnap() == glitch::Snap::off);
+    REQUIRE (glitch::snapTicks (glitch::Snap::off) == 1);
+    REQUIRE (juce::String (glitch::snapName (glitch::Snap::off)) == "Off");
+
+    // A chip lands exactly where it's dropped, a 16th long.
+    view.dropEffect (6, 3 * T16 + 37);
+    REQUIRE (h.proc.getSongRegions().front() == glitch::Region { 3 * T16 + 37, T16, 6, false });
+
+    // Moves and resizes keep any tick.
+    view.moveRegion (3 * T16 + 37, 5 * T16 + 101);
+    view.resizeRegion (5 * T16 + 101, 5 * T16 + 101, 7 * T16 + 13);
+    REQUIRE (h.proc.getSongRegions().front() == glitch::Region { 5 * T16 + 101, 2 * T16 - 88, 6, false });
+
+    // The setting is saved with the session.
+    juce::MemoryBlock state;
+    h.proc.getStateInformation (state);
+    Harness h2;
+    h2.proc.setStateInformation (state.getData(), (int) state.getSize());
+    REQUIRE (h2.proc.getTimelineSnap() == glitch::Snap::off);
+
+    // A length that isn't a note value reads as time only.
+    REQUIRE (timeline::lengthLabel (2 * T16 - 88, 120.0) == "204 ms");
+    REQUIRE (timeline::lengthLabel (T16, 120.0) == "1/16" + juce::String::fromUTF8 (" \xc2\xb7 ") + "125 ms");
+}
+
+TEST_CASE ("song mode: a placed effect plays in its own bar only", "[host][song]")
+{
+    Harness h;
+    h.setParam ("seq_mode", 1.0f);
+    std::vector<int> bar1 (16, 10);
+    bar1[0] = 7; // gater across all of bar 1
+    h.proc.writeSongCells (0, bar1);
+    h.playhead.playing = true; // 120 BPM: one bar = 2 s
+
+    std::vector<float> in1;
+    auto out1 = h.run (1.9, &in1);
+    REQUIRE (maxDiff (out1, in1) > 0.05f); // bar 1 is chopped
+
+    h.run (0.5); // into bar 2, past crossfades
+    std::vector<float> in2;
+    auto out2 = h.run (1.2, &in2);
+    REQUIRE (maxDiff (out2, in2) < 0.2f); // bar 2 is empty: dry, not a repeat
+    REQUIRE (h.proc.getCurrentStep() >= 16); // the playhead reports song 16ths
+}
+
+TEST_CASE ("song mode: playback starting inside a region engages it at once", "[host][song]")
+{
+    Harness h;
+    h.setParam ("seq_mode", 1.0f);
+    std::vector<int> bar1 (16, 10);
+    bar1[0] = 7;
+    h.proc.writeSongCells (0, bar1);
+    h.playhead.playing = true;
+    h.playhead.ppq = 2.0; // beat 3: inside the gater's span, on a Tie
+
+    std::vector<float> in;
+    auto out = h.run (0.4, &in);
+    REQUIRE (maxDiff (out, in) > 0.05f);
+}
+
+TEST_CASE ("song mode: MIDI notes don't switch pattern banks", "[host][song][midi]")
+{
+    Harness h;
+    h.setParam ("seq_mode", 1.0f);
+    h.playhead.playing = true;
+    h.midi.addEvent (juce::MidiMessage::noteOn (1, 37, (juce::uint8) 100), 0);
+    h.run (0.05);
+    pumpMessages();
+    REQUIRE (h.proc.getActivePattern() == 0);
+}
+
+TEST_CASE ("song mode: the grid and song length survive a save/load round-trip", "[host][song][state]")
+{
+    juce::MemoryBlock blob;
+    {
+        Harness h;
+        h.setParam ("seq_mode", 1.0f);
+        h.proc.writeSongCells (100, { 5, 10, 10, 0, 3 });
+        h.proc.setSongBars (48);
+        h.proc.getStateInformation (blob);
+    }
+
+    Harness h2;
+    h2.proc.setStateInformation (blob.getData(), (int) blob.getSize());
+    REQUIRE (h2.proc.isSongMode());
+    REQUIRE (h2.proc.getSongBars() == 48);
+    REQUIRE (h2.proc.getSongCell (100) == 5);
+    REQUIRE (h2.proc.getSongCell (102) == 10);
+    REQUIRE (h2.proc.getSongCell (103) == 0);
+    REQUIRE (h2.proc.getSongCell (104) == 3);
+    REQUIRE (h2.proc.getSongCell (99) == 0);
+}
+
+TEST_CASE ("song mode: past the song limit plays dry without trouble", "[host][song]")
+{
+    Harness h;
+    h.setParam ("seq_mode", 1.0f);
+    const int lastBar = OpenGlitchAudioProcessor::songCells / 16 - 1;
+    std::vector<int> bar (16, 10);
+    bar[0] = 7; // gater across the very last bar Song mode can hold
+    h.proc.writeSongCells (lastBar * 16, bar);
+    h.playhead.playing = true;
+    h.playhead.ppq = (double) OpenGlitchAudioProcessor::songCells / 4.0 - 1.0; // its last beat
+
+    std::vector<float> in1;
+    auto out1 = h.run (0.4, &in1);
+    REQUIRE (maxDiff (out1, in1) > 0.05f); // the last bar still glitches
+
+    h.run (0.5); // across the limit, past crossfades
+    std::vector<float> in2;
+    auto out2 = h.run (1.0, &in2);
+    REQUIRE (allFinite (out2));
+    REQUIRE (maxDiff (out2, in2) < 0.2f); // then dry
+    REQUIRE (h.proc.getCurrentStep() >= OpenGlitchAudioProcessor::songCells);
+}
+
+TEST_CASE ("state: song and view settings are saved once and reload cleanly", "[host][song][state]")
+{
+    juce::MemoryBlock first, second;
+    {
+        Harness h;
+        h.proc.writeSongCells (32, { 3, 10, 0, 7 });
+        h.proc.setTimelineZoom (4);
+        h.proc.setTimelineFollow (false);
+        h.proc.setTimelineScroll (12);
+        h.proc.getStateInformation (first);
+    }
+
+    Harness h2;
+    h2.proc.setStateInformation (first.getData(), (int) first.getSize());
+    REQUIRE (h2.proc.getTimelineZoom() == 4);
+    REQUIRE_FALSE (h2.proc.getTimelineFollow());
+    REQUIRE (h2.proc.getTimelineScroll() == 12);
+    REQUIRE (h2.proc.getSongCell (32) == 3);
+    REQUIRE (h2.proc.getSongCell (35) == 7);
+
+    // Saving again must not stack a second copy of the song next to the first.
+    h2.proc.getStateInformation (second);
+    auto xml = juce::AudioProcessor::getXmlFromBinary (second.getData(), (int) second.getSize());
+    REQUIRE (xml != nullptr);
+    int songNodes = 0;
+    for (auto* child : xml->getChildIterator())
+        if (child->hasTagName ("SONG"))
+            ++songNodes;
+    REQUIRE (songNodes == 1);
+}
+
+TEST_CASE ("state: a host saving on another thread while the editor writes is safe", "[host][song][state]")
+{
+    Harness h;
+    std::atomic<bool> done { false };
+    std::thread saver ([&]
+    {
+        while (! done.load())
+        {
+            juce::MemoryBlock blob;
+            h.proc.getStateInformation (blob); // an autosave mid-edit
+        }
+    });
+
+    for (int i = 0; i < 500; ++i)
+    {
+        h.proc.writeSongCells ((i % 64) * 16, std::vector<int> (16, i % 10));
+        h.proc.setTimelineScroll (i % 50);
+        h.proc.randomizeActivePattern(); // writes the pattern banks
+    }
+    done = true;
+    saver.join();
+
+    juce::MemoryBlock blob;
+    h.proc.getStateInformation (blob);
+    Harness h2;
+    h2.proc.setStateInformation (blob.getData(), (int) blob.getSize());
+    REQUIRE (h2.proc.getSongCell (63 * 16) == 447 % 10); // bar 63's last write was i = 447
+}
+
+TEST_CASE ("loop mode: a two-bar pattern plays its second bar", "[host][pattern]")
+{
+    Harness h;
+    std::vector<int> cells (32, 0);
+    cells[16] = 7;
+    std::fill (cells.begin() + 17, cells.end(), 10);
+    h.proc.setLoopCells (cells);
+    h.setParam ("seq_length", 32.0f);
+    pumpMessages();
+    h.playhead.playing = true;
+
+    h.run (0.3);
+    std::vector<float> in1;
+    auto out1 = h.run (1.5, &in1);
+    REQUIRE (maxDiff (out1, in1) < 0.2f); // bar 1 is empty
+
+    h.run (0.3);
+    std::vector<float> in2;
+    auto out2 = h.run (1.5, &in2);
+    REQUIRE (maxDiff (out2, in2) > 0.05f); // bar 2 holds the gater
+    REQUIRE (h.proc.getCurrentStep() >= 16);
+    REQUIRE (h.proc.getCurrentStep() < 32);
 }
 
 TEST_CASE ("host: templates load factory patterns into the active slot", "[host][pattern]")
 {
     Harness h;
-    auto step = [&] (int i)
-    {
-        return (int) std::lround (h.proc.apvts.getRawParameterValue ("step_" + juce::String (i))->load());
-    };
+    auto step = [&] (int i) { return h.step (i); };
     h.proc.loadTemplate (2); // halftime wreck
     REQUIRE (step (1) == 9);
     REQUIRE (step (2) == 10);
@@ -614,11 +1087,13 @@ TEST_CASE ("host: LFO on crush rate audibly animates the crusher", "[host][lfo]"
 
 TEST_CASE ("host: filter sweeps and master volume are audible", "[host][sweep]")
 {
-    auto runWith = [] (std::initializer_list<std::pair<const char*, float>> params)
+    auto runWith = [] (std::initializer_list<std::pair<const char*, float>> params,
+                       std::initializer_list<std::pair<int, int>> steps = {})
     {
         Harness h;
         h.playhead.playing = true;
         h.setAllSteps (0.0f);
+        h.setSteps (steps);
         for (const auto& [id, v] : params)
             h.setParam (id, v);
         h.run (0.3);
@@ -632,13 +1107,10 @@ TEST_CASE ("host: filter sweeps and master volume are audible", "[host][sweep]")
     REQUIRE (maxDiff (swept, plain) > 0.05f);
 
     // Per-effect sweep on the crusher's post filter.
-    auto crusherStill = runWith ({ { "step_1", 6.0f }, { "step_2", 10.0f }, { "step_3", 10.0f },
-                                   { "step_4", 10.0f }, { "fx6_post_mode", 1.0f },
-                                   { "fx6_post_freq", 8000.0f } });
-    auto crusherSwept = runWith ({ { "step_1", 6.0f }, { "step_2", 10.0f }, { "step_3", 10.0f },
-                                   { "step_4", 10.0f }, { "fx6_post_mode", 1.0f },
-                                   { "fx6_post_freq", 8000.0f }, { "fx6_sweep_shape", 1.0f },
-                                   { "fx6_sweep_amt", -3.0f } });
+    const std::initializer_list<std::pair<int, int>> crusherBeat { { 1, 6 }, { 2, 10 }, { 3, 10 }, { 4, 10 } };
+    auto crusherStill = runWith ({ { "fx6_post_mode", 1.0f }, { "fx6_post_freq", 8000.0f } }, crusherBeat);
+    auto crusherSwept = runWith ({ { "fx6_post_mode", 1.0f }, { "fx6_post_freq", 8000.0f },
+                                   { "fx6_sweep_shape", 1.0f }, { "fx6_sweep_amt", -3.0f } }, crusherBeat);
     REQUIRE (maxDiff (crusherSwept, crusherStill) > 0.02f);
 
     // Master volume halves the output.
@@ -755,4 +1227,244 @@ TEST_CASE ("editor: scale factor round-trips through the state chunk", "[editor]
     std::unique_ptr<juce::AudioProcessorEditor> editor (procB.createEditor());
     REQUIRE (editor->getWidth() == 1410);
     REQUIRE (editor->getHeight() == 1050);
+}
+
+// ---------------------------------------------------------------------------
+// Regions: timing off the 16th grid, saved forms, and editing while playing
+// ---------------------------------------------------------------------------
+namespace
+{
+constexpr int tps = glitch::ticksPerSixteenth;
+constexpr int framesPer16th = 6000; // 120 BPM at 48 kHz
+
+// Song-mode render of the given regions; frames where it differs from the
+// same render with no regions at all (the comparison cancels the dry chain).
+struct RegionRender
+{
+    int firstDiff = -1, lastDiff = -1;
+};
+
+RegionRender renderRegions (const glitch::RegionList& regions, float swing = 0.0f, double seconds = 1.0)
+{
+    auto render = [&] (const glitch::RegionList& rs)
+    {
+        Harness h;
+        h.setParam ("seq_seed", 7.0f);
+        h.setParam ("seq_mode", 1.0f);
+        h.setParam ("seq_swing", swing);
+        h.proc.setSongRegions (rs);
+        h.playhead.playing = true;
+        return h.run (seconds);
+    };
+    const auto dry = render ({});
+    const auto wet = render (regions);
+    RegionRender r;
+    for (size_t i = 0; i < wet.size(); ++i)
+    {
+        if (std::abs (wet[i] - dry[i]) > 1e-3f)
+        {
+            if (r.firstDiff < 0)
+                r.firstDiff = (int) (i / 2);
+            r.lastDiff = (int) (i / 2);
+        }
+    }
+    return r;
+}
+} // namespace
+
+TEST_CASE ("regions: an effect starting between 16ths starts on its own sample", "[host][regions]")
+{
+    // Crusher from 16th 4 vs from 16th 4.5: the same sound, half a 16th later.
+    const auto onGrid = renderRegions ({ { 4 * tps, tps, 6, false } });
+    const auto between = renderRegions ({ { 4 * tps + tps / 2, tps, 6, false } });
+    REQUIRE (onGrid.firstDiff >= 4 * framesPer16th - 16);
+    REQUIRE (onGrid.firstDiff <= 4 * framesPer16th + 64);
+    REQUIRE (std::abs ((between.firstDiff - onGrid.firstDiff) - framesPer16th / 2) <= 16);
+}
+
+TEST_CASE ("regions: an effect ending between 16ths goes dry there", "[host][regions]")
+{
+    const auto full = renderRegions ({ { 4 * tps, tps, 6, false } });
+    const auto half = renderRegions ({ { 4 * tps, tps / 2, 6, false } });
+    REQUIRE (half.firstDiff == full.firstDiff);
+    REQUIRE (std::abs ((full.lastDiff - half.lastDiff) - framesPer16th / 2) <= 16);
+}
+
+TEST_CASE ("regions: swing moves positions between 16ths in proportion", "[host][regions]")
+{
+    // Half way through an off-beat 16th: 50% swing puts it at 16th 1.75.
+    const glitch::RegionList rs { { tps + tps / 2, tps / 4, 6, false } };
+    const auto straight = renderRegions (rs, 0.0f);
+    const auto swung = renderRegions (rs, 0.5f);
+    const int expected = (int) std::lround ((glitch::swungPosition (1.5, 0.5) - 1.5) * framesPer16th);
+    REQUIRE (expected == framesPer16th / 4);
+    REQUIRE (std::abs ((swung.firstDiff - straight.firstDiff) - expected) <= 16);
+}
+
+TEST_CASE ("state: regions off the grid survive a save/load round-trip", "[host][state][regions]")
+{
+    const glitch::RegionList song { { 3 * tps + 80, 500, 4, false }, { 20 * tps, 9 * tps, 8, false } };
+    const glitch::RegionList loop { { 0, 2 * tps, 2, true }, { 5 * tps + 120, tps, 7, false } };
+    juce::MemoryBlock blob;
+    {
+        Harness h;
+        h.proc.setSongRegions (song);
+        h.proc.setLoopRegions (loop);
+        h.proc.getStateInformation (blob);
+    }
+    Harness h2;
+    h2.proc.setStateInformation (blob.getData(), (int) blob.getSize());
+    REQUIRE (h2.proc.getSongRegions() == song);
+    REQUIRE (h2.proc.getLoopRegions() == loop);
+}
+
+TEST_CASE ("regions: editing while the audio thread plays is safe", "[host][regions]")
+{
+    Harness h;
+    h.setParam ("seq_seed", 7.0f);
+    h.playhead.playing = true;
+    std::atomic<bool> done { false };
+    std::vector<float> out;
+    std::thread audio ([&]
+    {
+        std::vector<float> o, in;
+        while (! done.load())
+        {
+            o.clear();
+            in.clear();
+            h.processOne (Harness::BLOCK, o, in);
+        }
+        out = o;
+    });
+
+    juce::Random rng (11);
+    for (int i = 0; i < 3000; ++i)
+    {
+        glitch::RegionList rs;
+        for (int k = 0, t = 0; k < 40; ++k)
+        {
+            t += rng.nextInt ({ 1, 3 * tps });
+            const int length = rng.nextInt ({ 1, 4 * tps });
+            rs.push_back ({ t, length, (std::int8_t) rng.nextInt ({ 1, 10 }), false });
+            t += length;
+        }
+        if (i % 2 == 0)
+            h.proc.setSongRegions (rs);
+        else
+            h.proc.setLoopRegions (rs);
+        if (i % 500 == 0)
+            h.proc.writeSongCells (0, std::vector<int> (64, 3));
+    }
+    done = true;
+    audio.join();
+    REQUIRE (allFinite (out));
+}
+
+// ---------------------------------------------------------------------------
+// Phase-1 parity: fixed scenarios rendered through the whole processor. Run
+// with OPENGLITCH_PARITY_WRITE=<dir> on the reference build to record them,
+// and with OPENGLITCH_PARITY_DIR=<dir> afterwards to compare. Hidden ([.]),
+// so normal runs skip it.
+// ---------------------------------------------------------------------------
+namespace
+{
+void parityLoopCells (Harness& h, const std::vector<int>& cells)
+{
+    h.proc.setLoopCells (cells);
+}
+
+struct ParityScenario
+{
+    const char* name;
+    std::function<void (Harness&)> setup;
+    std::function<void (Harness&, int block)> perBlock; // may be empty
+    double seconds;
+};
+
+std::vector<ParityScenario> parityScenarios()
+{
+    const std::vector<int> allFx { 1, 10, 10, 0, 2, 10, 3, 0, 4, 10, 5, 10, 10, 6, 7, 8,
+                                   9, 10, 0, 0, 3, 3, 10, 0, 6, 10, 10, 10, 0, 1, 10, 0 };
+    const std::vector<int> wrap { 10, 10, 0, 3, 0, 7, 10, 0, 0, 6, 0, 4, 0, 0, 5, 10 };
+    std::vector<int> song ((size_t) 64, 0);
+    for (int i : { 2, 3, 4, 5, 6, 7 })  song[(size_t) i] = i == 2 ? 3 : 10;   // retrigger over beat 1-2
+    for (int i : { 14, 15, 16, 17, 18 }) song[(size_t) i] = i == 14 ? 5 : 10; // reverse across bar 1|2
+    song[24] = 7; song[25] = 10; song[30] = 1; song[31] = 10; song[32] = 10;
+    song[40] = 9; song[41] = 10; song[42] = 10; song[43] = 10; song[50] = 6; song[60] = 8;
+
+    auto base = [] (Harness& h) { h.setParam ("seq_seed", 7.0f); h.playhead.playing = true; };
+
+    return {
+        { "loop_demo", [=] (Harness& h) { base (h); }, {}, 4.0 },
+        { "loop_allfx_32", [=] (Harness& h) { base (h); parityLoopCells (h, allFx); h.setParam ("seq_length", 32.0f); }, {}, 6.0 },
+        { "loop_wrap_swing", [=] (Harness& h) { base (h); parityLoopCells (h, wrap); h.setParam ("seq_swing", 0.3f); }, {}, 5.0 },
+        { "loop_len7_swing_97bpm", [=] (Harness& h) { base (h); parityLoopCells (h, allFx); h.setParam ("seq_length", 7.0f);
+                                                      h.setParam ("seq_swing", 0.45f); h.playhead.bpm = 97.0; }, {}, 5.0 },
+        { "loop_relocate", [=] (Harness& h) { base (h); parityLoopCells (h, allFx); h.setParam ("seq_length", 32.0f); },
+          [] (Harness& h, int block) { if (block == 90) h.playhead.ppq = 5.37; if (block == 200) h.playhead.ppq = 0.6; }, 5.0 },
+        { "loop_sweep_post", [=] (Harness& h) { base (h); parityLoopCells (h, allFx); h.setParam ("seq_length", 32.0f);
+                                                h.setParam ("fx3_sweep_shape", 3.0f); h.setParam ("fx5_post_mode", 1.0f);
+                                                h.setParam ("fx5_sweep_shape", 1.0f); h.setParam ("master_sweep_shape", 4.0f); }, {}, 5.0 },
+        { "song_swing", [=] (Harness& h) { base (h); h.setParam ("seq_mode", 1.0f); h.proc.writeSongCells (0, song);
+                                           h.setParam ("seq_swing", 0.2f); }, {}, 9.0 },
+        { "song_resume_inside", [=] (Harness& h) { base (h); h.setParam ("seq_mode", 1.0f); h.proc.writeSongCells (0, song);
+                                                   h.playhead.ppq = 3.62; }, {}, 4.0 },
+        { "song_stop_start", [=] (Harness& h) { base (h); h.setParam ("seq_mode", 1.0f); h.proc.writeSongCells (0, song); },
+          [] (Harness& h, int block) { if (block == 80) h.playhead.playing = false;
+                                       if (block == 120) { h.playhead.playing = true; h.playhead.ppq = 10.2; } }, 5.0 },
+        { "mode_switch", [=] (Harness& h) { base (h); parityLoopCells (h, allFx); h.setParam ("seq_length", 32.0f);
+                                            h.proc.writeSongCells (0, song); },
+          [] (Harness& h, int block) { if (block == 150) h.setParam ("seq_mode", 1.0f); if (block == 300) h.setParam ("seq_mode", 0.0f); }, 6.0 },
+    };
+}
+
+std::vector<float> renderParity (const ParityScenario& sc)
+{
+    Harness h;
+    sc.setup (h);
+    std::vector<float> out, in;
+    const int blocks = (int) (sc.seconds * Harness::SR / Harness::BLOCK);
+    for (int b = 0; b < blocks; ++b)
+    {
+        if (sc.perBlock)
+            sc.perBlock (h, b);
+        h.processOne (Harness::BLOCK, out, in);
+    }
+    return out;
+}
+} // namespace
+
+TEST_CASE ("parity: phase-1 reference scenarios", "[.parity]")
+{
+    const auto writeDir = juce::SystemStats::getEnvironmentVariable ("OPENGLITCH_PARITY_WRITE", {});
+    const auto readDir = juce::SystemStats::getEnvironmentVariable ("OPENGLITCH_PARITY_DIR", {});
+    REQUIRE ((writeDir.isNotEmpty() || readDir.isNotEmpty()));
+
+    for (const auto& sc : parityScenarios())
+    {
+        INFO (sc.name);
+        const auto out = renderParity (sc);
+        REQUIRE (allFinite (out));
+        if (writeDir.isNotEmpty())
+        {
+            juce::File f = juce::File (writeDir).getChildFile (juce::String (sc.name) + ".f32");
+            f.getParentDirectory().createDirectory();
+            REQUIRE (f.replaceWithData (out.data(), out.size() * sizeof (float)));
+            continue;
+        }
+        juce::MemoryBlock ref;
+        REQUIRE (juce::File (readDir).getChildFile (juce::String (sc.name) + ".f32").loadFileAsData (ref));
+        REQUIRE (ref.getSize() == out.size() * sizeof (float));
+        const auto* r = static_cast<const float*> (ref.getData());
+        float worst = 0.0f;
+        size_t worstAt = 0;
+        for (size_t i = 0; i < out.size(); ++i)
+            if (std::abs (out[i] - r[i]) > worst)
+            {
+                worst = std::abs (out[i] - r[i]);
+                worstAt = i;
+            }
+        INFO ("worst difference " << worst << " at sample " << worstAt / 2);
+        CHECK (worst < 1e-6f);
+    }
 }

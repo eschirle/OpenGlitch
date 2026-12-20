@@ -23,7 +23,7 @@ not in 1.0.
 
 | Original | OpenGlitch | Status |
 |---|---|---|
-| Chosen Effect (R, 1–9) + block timeline | 9×16 step matrix (paint, drag-Tie, right-click erase) | Adapted — deliberate redesign |
+| Chosen Effect (R, 1–9) + block timeline | Timeline lane snapped to 1/16, 1/32 or 1/16T (drag in, move, resize, live waveform) | Adapted — deliberate redesign |
 | Randomise Steps / FX / Both | DICE (steps) + FX (effect params) | Implemented — "Both" = press both |
 | Templates 1–4 | T1–T4 buttons | Implemented |
 | Pattern Bank 1–16 | PTN 1–16 + `pattern_select` + MIDI notes 36–51 | Implemented |
@@ -69,7 +69,7 @@ not in 1.0.
 
 ## Not in the original
 
-Tie spans painted in the matrix, per-step chaos amount, two tempo-synced LFOs
+Tie spans drawn on the timeline, per-step chaos amount, two tempo-synced LFOs
 with cascaded modulation (LFO2 → LFO1 rate/depth), crush-bit LFO target,
 per-effect filter sweep envelopes, seeded reproducible randomness, standalone
 drop-in loop player, resizable UI.
