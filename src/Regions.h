@@ -95,17 +95,19 @@ inline int regionIndexAt (const RegionList& rs, std::int64_t tick) noexcept
 
 // --- 16th cells -------------------------------------------------------------
 // The step grid the plugin used before regions (0 dry, 1..9 trigger, 10 Tie):
-// still how old sessions are stored, and how the editor edits until it works
-// in ticks itself.
+// still a handy way to write a pattern (templates, DICE, tests).
 
 // wrapLength > 0 is a loop: Ties at its start continue the region sounding at
 // its end. keepOrphanLead keeps such leading Ties as a continuation even when
 // nothing sounds at the end (the engine then carries on dry), which is what
 // the stored pattern needs; the editor drops them as empty lane instead.
-inline RegionList regionsFromCells (const std::vector<int>& cells, int wrapLength, bool keepOrphanLead = false)
+// cellTicks is the size of one cell: a 16th normally, or 1 to work on a
+// pattern tick by tick (the rotate buttons do).
+inline RegionList regionsFromCells (const std::vector<int>& cells, int wrapLength, bool keepOrphanLead = false,
+                                    int cellTicks = ticksPerSixteenth)
 {
     const int n = (int) cells.size();
-    constexpr int T = ticksPerSixteenth;
+    const int T = cellTicks;
     RegionList out;
     int i = 0;
 
@@ -146,12 +148,12 @@ inline RegionList regionsFromCells (const std::vector<int>& cells, int wrapLengt
     return out;
 }
 
-// Regions back to cells. A region off the 16th grid covers every cell it touches.
-inline std::vector<int> cellsFromRegions (const RegionList& rs, size_t size)
+// Regions back to cells. A region off the grid covers every cell it touches.
+inline std::vector<int> cellsFromRegions (const RegionList& rs, size_t size, int cellTicks = ticksPerSixteenth)
 {
     std::vector<int> c (size, 0);
     const int n = (int) size;
-    constexpr int T = ticksPerSixteenth;
+    const int T = cellTicks;
     for (const auto& r : rs)
     {
         const int first = r.start / T;
@@ -163,6 +165,46 @@ inline std::vector<int> cellsFromRegions (const RegionList& rs, size_t size)
             c[(size_t) k] = tieValue;
     }
     return c;
+}
+
+// Replaces whatever lies in [from, to) with `with` (regions inside that
+// range): regions reaching across its edges keep their outside parts.
+inline void replaceRange (RegionList& rs, std::int32_t from, std::int32_t to, const RegionList& with)
+{
+    RegionList out;
+    out.reserve (rs.size() + with.size() + 2);
+    for (const auto& r : rs)
+    {
+        if (r.end() <= from || r.start >= to)
+        {
+            out.push_back (r);
+            continue;
+        }
+        if (r.start < from)
+        {
+            auto left = r;
+            left.length = from - r.start;
+            out.push_back (left);
+        }
+        if (r.end() > to)
+        {
+            auto right = r;
+            right.start = to;
+            right.length = r.end() - to;
+            right.continuation = false;
+            out.push_back (right);
+        }
+    }
+    for (auto r : with)
+    {
+        const auto end = std::min (r.end(), to);
+        r.start = std::max (r.start, from);
+        r.length = end - r.start;
+        if (r.length > 0)
+            out.push_back (r);
+    }
+    std::stable_sort (out.begin(), out.end(), [] (const Region& a, const Region& b) { return a.start < b.start; });
+    rs = std::move (out);
 }
 
 // --- saved form -------------------------------------------------------------
@@ -211,6 +253,57 @@ inline double swungPosition (double position, double swing) noexcept
     const double eighth = std::floor (position * 0.5) * 2.0;
     const double q = position - eighth;
     return eighth + (q <= 1.0 ? q * (1.0 + swing) : (1.0 + swing) + (q - 1.0) * (1.0 - swing));
+}
+
+// The inverse: where a swung position (as heard, or as drawn) sits on the
+// straight grid the regions are stored on.
+inline double unswungPosition (double position, double swing) noexcept
+{
+    const double eighth = std::floor (position * 0.5) * 2.0;
+    const double q = position - eighth;
+    return eighth + (q <= 1.0 + swing ? q / (1.0 + swing) : 1.0 + (q - 1.0 - swing) / (1.0 - swing));
+}
+
+// --- snap -----------------------------------------------------------------------
+// The editor's grid: every edit lands on multiples of one of these.
+enum class Snap { sixteenth = 0, thirtySecond = 1, sixteenthTriplet = 2 };
+inline int snapTicks (Snap s) noexcept
+{
+    return s == Snap::thirtySecond ? ticksPerSixteenth / 2
+         : s == Snap::sixteenthTriplet ? ticksPerSixteenth * 2 / 3
+         : ticksPerSixteenth;
+}
+inline const char* snapName (Snap s) noexcept
+{
+    return s == Snap::thirtySecond ? "1/32" : s == Snap::sixteenthTriplet ? "1/16T" : "1/16";
+}
+
+// --- how long a region can be -------------------------------------------------
+// Effects that play back recent audio read it from a 10 s capture (9.9 s
+// usable). How far back they reach grows with the region, so each has a
+// longest region that still sounds right; the rest work on live audio and
+// have none (0). Milliseconds, from the effect's current settings.
+constexpr double captureMs = 9900.0;
+inline double maxRegionMs (int effect, double tapestopSpeed, double stretchSpeed) noexcept
+{
+    switch (effect)
+    {
+        case 1: return captureMs * 2.0 * std::max (0.1, tapestopSpeed); // reads back length / (2 x speed)
+        case 3: return captureMs;                                       // reads back up to its length
+        case 5: return captureMs * 0.5;                                 // reads back twice its length
+        case 9: return stretchSpeed < 0.999 ? captureMs / (1.0 - stretchSpeed) : 0.0; // length x (1 - speed)
+        default: return 0.0;
+    }
+}
+
+// The same limit in ticks at a tempo (0 = none).
+inline std::int32_t maxRegionTicks (int effect, double bpm, double tapestopSpeed, double stretchSpeed) noexcept
+{
+    const double ms = maxRegionMs (effect, tapestopSpeed, stretchSpeed);
+    if (ms <= 0.0 || bpm <= 0.0)
+        return 0;
+    const double ticks = ms / (15000.0 / bpm) * ticksPerSixteenth;
+    return (std::int32_t) std::min (ticks, 2.0e9);
 }
 
 // --- handing regions to the audio thread ------------------------------------

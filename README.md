@@ -17,9 +17,11 @@ illformed. Under the hood the DSP is a Pure Data patch compiled to C++ with
 
 ## Highlights
 
-- Nine effects on a timeline lane snapped to 16th notes: drag an effect
-  onto the bar, drag its edges to make it longer (a tape stop that winds down
-  over four steps, a reverser that flips a whole bar), drag it to move it
+- Nine effects on a timeline lane: drag an effect onto the bar, drag its
+  edges to make it longer (a tape stop that winds down over four steps, a
+  reverser that flips a whole bar), drag it to move it. Regions snap to
+  1/16, 1/32 or 1/16-triplet lines, follow swing, and show their length in
+  notes and milliseconds while you drag
 - Two modes: **Loop** repeats a pattern of up to 4 bars; **Song** gives every
   bar of the track its own glitches, so an effect you place on beat 3 of
   bar 1 plays there once and never repeats. Song mode scrolls (1, 2 or 4

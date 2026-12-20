@@ -23,7 +23,7 @@ not in 1.0.
 
 | Original | OpenGlitch | Status |
 |---|---|---|
-| Chosen Effect (R, 1–9) + block timeline | 16th-snapped timeline lane (drag in, move, resize, live waveform) | Adapted — deliberate redesign |
+| Chosen Effect (R, 1–9) + block timeline | Timeline lane snapped to 1/16, 1/32 or 1/16T (drag in, move, resize, live waveform) | Adapted — deliberate redesign |
 | Randomise Steps / FX / Both | DICE (steps) + FX (effect params) | Implemented — "Both" = press both |
 | Templates 1–4 | T1–T4 buttons | Implemented |
 | Pattern Bank 1–16 | PTN 1–16 + `pattern_select` + MIDI notes 36–51 | Implemented |

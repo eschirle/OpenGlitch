@@ -41,58 +41,63 @@ public:
                            juce::Slider::SliderStyle, juce::Slider&) override;
 };
 
-// The timeline's editing model. Cells are 16ths holding step values (0 =
-// dry, 1..9 = effect trigger, 10 = Tie); a region is a trigger followed by
-// its Ties. The processor stores the arrangement as regions in ticks (see
-// Regions.h) and hands the timeline the same thing as cells: the active
-// pattern's in Loop mode, the song's in Song mode. These pure functions
-// convert between cells and regions and implement the edits, so gestures are
-// testable without a mouse.
+// The timeline's editing model: pure functions over region lists (ticks;
+// see Regions.h), so gestures are testable without a mouse. Every edit
+// returns the new list. Inserting overwrites whatever it lands on:
+// overlapped regions are trimmed, and the part past the inserted one
+// survives as its own region.
 namespace timeline
 {
-    using Cells = std::vector<int>;
-    constexpr int tie = 10;
+    using glitch::Region;
+    using Regions = glitch::RegionList;
 
-    struct Region
+    // What an edit may do: how far the lane reaches, the loop length regions
+    // wrap at (0 for the song, which doesn't), and each effect's longest
+    // region (0 = no limit).
+    struct Limits
     {
-        int start = 0, length = 1, effect = 1;
-        // Leading Ties at the loop start that carry the region wrapping around
-        // from the end of the loop (left there by the rotate buttons). Drawn
-        // in the wrapped effect's colour; written back as Ties, not a trigger.
-        bool continuation = false;
-        int end() const noexcept { return start + length; } // exclusive
-        bool contains (int cell) const noexcept { return cell >= start && cell < end(); }
+        std::int32_t size = 0;
+        std::int32_t wrapLength = 0;
+        std::array<std::int32_t, 10> maxLength {};
+
+        std::int32_t longest (int effect) const noexcept
+        {
+            const auto most = maxLength[(size_t) juce::jlimit (0, 9, effect)];
+            return most > 0 ? most : size;
+        }
     };
 
-    // wrapLength is the loop length (leading Ties continue the region that
-    // reaches the loop end); 0 for the song grid, which doesn't wrap.
-    std::vector<Region> regionsFrom (const Cells& cells, int wrapLength);
-    Cells cellsFrom (const std::vector<Region>& regions, size_t size);
+    int regionAt (const Regions& regions, std::int64_t tick); // index covering tick, or -1
 
-    // Index of the region covering a cell, or -1.
-    int regionAt (const std::vector<Region>& regions, int cell);
+    Regions inserted (const Regions& rs, const Limits& limits, Region region);
+    Regions drawn (const Regions& rs, const Limits& limits, int effect, std::int32_t from, std::int32_t to);
+    Regions dropped (const Regions& rs, const Limits& limits, int effect, std::int32_t start, std::int32_t length); // recolours a hit region
+    Regions moved (const Regions& rs, const Limits& limits, std::int32_t regionTick, std::int32_t newStart);
+    Regions resized (const Regions& rs, const Limits& limits, std::int32_t regionTick, std::int32_t newStart, std::int32_t newEnd);
+    Regions removed (const Regions& rs, const Limits& limits, std::int32_t regionTick);
+    Regions recoloured (const Regions& rs, const Limits& limits, std::int32_t regionTick, int effect);
 
-    // Every edit returns new cell values. Inserting overwrites whatever it
-    // lands on: overlapped regions are trimmed, and the part past the
-    // inserted one survives as its own region.
-    Cells inserted (const Cells& cells, int wrapLength, Region region);
-    Cells drawn (const Cells& cells, int wrapLength, int effect, int fromCell, int toCell);
-    Cells dropped (const Cells& cells, int wrapLength, int effect, int cell); // recolours a hit region
-    Cells moved (const Cells& cells, int wrapLength, int regionCell, int newStart);
-    Cells resized (const Cells& cells, int wrapLength, int regionCell, int newStart, int newEnd);
-    Cells removed (const Cells& cells, int wrapLength, int regionCell);
-    Cells recoloured (const Cells& cells, int wrapLength, int regionCell, int effect);
+    // Snapping a position (ticks) to the grid: the grid cell it falls in, or
+    // the nearest grid line.
+    std::int32_t snapDown (double tick, int snapTicks);
+    std::int32_t snapNearest (double tick, int snapTicks);
+
+    // A length as music and time, e.g. "3/32 · 94 ms" (a whole note is 1/1).
+    juce::String lengthLabel (std::int32_t ticks, double bpm);
 } // namespace timeline
 
-// The glitch timeline. A palette of the nine effects sits above one lane
-// snapped to the 16th-note grid, under a bar.beat ruler, with the live
-// waveform passing through the engine behind coloured effect regions.
+// The glitch timeline. A palette of the nine effects sits above one lane,
+// under a bar.beat ruler (with the time at each bar), with the live waveform
+// passing through the engine behind coloured effect regions. Edits snap to
+// the chosen grid: 1/16, 1/32 or 1/16 triplets.
 //   Loop mode: the lane is the repeating pattern (1-4 bars, zoomed to fit).
 //   Song mode: the lane is a window onto the whole song (1, 2 or 4 bars on
 //   screen, scrolled with the wheel or the overview strip, or following the
 //   playhead); every effect sounds once, where it was placed.
+// The lane runs in real time: with swing on, the off-beat 16th lines and
+// everything placed on them are drawn where they sound, late.
 // Gestures:
-//   drag a palette chip onto the lane   drop that effect on a 16th
+//   drag a palette chip onto the lane   drop that effect on the grid
 //   click-drag on empty lane            draw the selected effect
 //   drag a region / its edges           move / resize it
 //   double-click, right-click, Delete   remove (right-click also recolours)
@@ -123,19 +128,22 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     bool keyPressed (const juce::KeyPress&) override;
 
-    // Edits (public for tests). Cells are pattern steps in Loop mode and
-    // absolute song 16ths in Song mode.
-    void dropEffect (int effect, int cell);
-    void drawRegion (int effect, int fromCell, int toCell);
-    void moveRegion (int regionCell, int newStart);
-    void resizeRegion (int regionCell, int newStart, int newEnd);
-    void removeRegion (int regionCell);
-    void recolourRegion (int regionCell, int effect);
+    // Edits (public for tests), in ticks: positions in the pattern in Loop
+    // mode, song positions in Song mode. A region is named by any tick in it.
+    void dropEffect (int effect, int tick);  // a grid cell of it at tick (or recolour the region there)
+    void drawRegion (int effect, int fromTick, int toTick); // [from, to)
+    void moveRegion (int regionTick, int newStart);
+    void resizeRegion (int regionTick, int newStart, int newEnd);
+    void removeRegion (int regionTick);
+    void recolourRegion (int regionTick, int effect);
+    const timeline::Regions& currentRegions() const noexcept { return songMode ? songRegions : loopRegions; }
 
     int getSelectedEffect() const noexcept { return brush; }
     void selectEffect (int effect);
+    glitch::Snap getSnap() const noexcept { return snap; }
+    void setSnap (glitch::Snap newSnap);
 
-    // The window on screen, in cells.
+    // The window on screen, in 16ths.
     int viewStart() const noexcept;
     int viewCells() const noexcept;
     void scrollToBar (int bar); // Song mode; a user scroll also turns Follow off
@@ -144,34 +152,40 @@ public:
     // Layout, in local coordinates.
     juce::Rectangle<float> paletteBounds() const;
     juce::Rectangle<float> chipBounds (int effect) const;
+    juce::Rectangle<float> snapBounds() const;
     juce::Rectangle<float> rulerBounds() const;
     juce::Rectangle<float> laneBounds() const;
     juce::Rectangle<float> overviewBounds() const; // Song mode only
-    float cellX (double cell) const;
+    float cellX (double cell) const;   // x of a moment (16ths, as heard)
+    float tickX (double tick) const;   // x of a stored position (ticks), swing applied
+    double tickAt (float x) const;     // stored position (ticks) under x, in the window
 
 private:
     enum class Drag { none, draw, move, resizeStart, resizeEnd, chip, overview };
     enum class Edge { none, start, end };
 
-    const timeline::Cells& cells() const noexcept { return songMode ? songCells : loopCells; }
-    int wrapLength() const noexcept { return songMode ? 0 : patternLength; }
-    int contentEnd() const noexcept; // cells past this never play (loop length / song end)
+    std::int32_t wrapLength() const noexcept; // ticks; 0 in Song mode
+    timeline::Limits limits() const;
+    int snapSize() const noexcept { return glitch::snapTicks (snap); }
+    int contentEnd() const noexcept; // 16ths past this never play (loop length / song end)
     bool isPastSongLimit() const noexcept // playhead beyond the last bar Song mode can hold
     {
         return songMode && songPos >= (double) OpenGlitchAudioProcessor::songCells;
     }
     long long songIndexOf (int cell) const noexcept; // song 16th shown at a cell (ruler, grid)
-    void rebuildRegions();
+    double swungCell (double cell) const noexcept;   // stored 16th -> where it sounds
+    double unswungCell (double cell) const noexcept; // and back
     void syncFromProcessor(); // re-read both arrangements if the processor's changed
     void userScroll (int bar);
 
-    int moveLimit (int length) const noexcept; // last start a moved region may take
-    int cellAt (float x) const;      // cell under x, clamped to the window
-    int boundaryAt (float x) const;  // nearest grid line under x, in the window
+    std::int32_t moveLimit (std::int32_t length) const noexcept; // last start a moved region may take
+    std::int32_t unitAt (float x) const;     // start of the grid cell under x
+    std::int32_t boundaryAt (float x) const; // nearest grid line under x
     int effectChipAt (juce::Point<float>) const;
     int regionIndexAt (juce::Point<float>, Edge& edge) const;
-    void commit (const timeline::Cells& next);
-    void showRegionMenu (int regionCell);
+    void commit (const timeline::Regions& next);
+    void showRegionMenu (int regionTick);
+    void showSnapMenu();
     void paintPalette (juce::Graphics&);
     void paintRuler (juce::Graphics&, double playCell);
     void paintLane (juce::Graphics&, double playCell);
@@ -179,30 +193,32 @@ private:
     juce::String positionLabel (long long sixteenth, bool withSixteenth) const;
 
     OpenGlitchAudioProcessor& processor;
-    timeline::Cells loopCells = timeline::Cells ((size_t) OpenGlitchAudioProcessor::maxLoopSteps, 0);
-    timeline::Cells songCells = timeline::Cells ((size_t) OpenGlitchAudioProcessor::songCells, 0);
+    timeline::Regions loopRegions, songRegions; // the processor's, as last read
     int syncedVersion = -1;
-    std::vector<timeline::Region> regions; // of the current mode's cells
     std::unique_ptr<juce::ParameterAttachment> lengthAttachment, modeAttachment;
     bool songMode = false;
     int patternLength = 16;
+    glitch::Snap snap = glitch::Snap::sixteenth;
+    double swing = 0.0;
+    std::atomic<float>* swingRaw = nullptr;
 
     // Song view (mirrors the processor's saved view settings).
     int zoomBars = 1, scrollBar = 0, songBars = 32;
     bool follow = true;
     float wheelAccum = 0.0f;
 
-    int brush = 3;           // selected effect: chip highlight, draw colour, knob panel
-    int selectedStart = -1;  // start cell of the selected region, -1 = none
-    int playStep = -1;       // engine's sounding cell (honours swing and chaos)
-    double songPos = -1.0;   // continuous song 16th, -1 = stopped
-    long long cycleStart = 0;  // song 16th where the current loop pass began
-    int flashCell = -1;      // most recent trigger, flared briefly
+    int brush = 3;               // selected effect: chip highlight, draw colour, knob panel
+    std::int32_t selectedStart = -1; // start tick of the selected region, -1 = none
+    int playStep = -1;           // engine's sounding 16th (honours swing and chaos)
+    double songPos = -1.0;       // continuous song 16th, -1 = stopped
+    long long cycleStart = 0;    // song 16th where the current loop pass began
+    std::int32_t flashTick = -1; // most recent trigger, flared briefly
     float flashAmount = 0.0f;
 
     Drag drag = Drag::none;
-    timeline::Cells dragOrigin;
-    int dragRegionStart = -1, dragRegionEnd = -1, dragAnchor = 0, dragGrabOffset = 0;
+    timeline::Regions dragOrigin;
+    std::int32_t dragRegionStart = -1, dragRegionEnd = -1, dragAnchor = 0;
+    double dragGrabTick = 0.0;
     int chipDragEffect = 0;
     juce::Point<float> mousePos { -1.0f, -1.0f };
     bool mouseInside = false;

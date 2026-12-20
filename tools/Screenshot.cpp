@@ -71,6 +71,12 @@ int main (int argc, char** argv)
     }
     if (auto zoom = option ("--zoom"); zoom.isNotEmpty())
         processor.setTimelineZoom (zoom.getIntValue());
+    // "--swing 0.25" (0..0.5) draws the off-beat 16ths and regions swung;
+    // "--snap 0|1|2" picks 1/16, 1/32 or 1/16T for the SNAP button.
+    if (auto swing = option ("--swing"); swing.isNotEmpty())
+        setParam ("seq_swing", swing.getFloatValue());
+    if (auto snap = option ("--snap"); snap.isNotEmpty())
+        processor.setTimelineSnap ((glitch::Snap) snap.getIntValue());
 
     // "--length 32" makes the loop two bars, with a second bar to show.
     if (auto length = option ("--length"); length.isNotEmpty())

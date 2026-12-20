@@ -336,7 +336,7 @@ TEST_CASE ("tapestop: speed 0.1 parks instead of replaying stale buffer", "[dsp]
     h.setAllSteps (10.0f);
     h.set ("step_1", 1.0f);
     h.set ("fx_tapestop_speed", 0.1f);
-    h.run (4.0); // fill the 4s capture so a runaway read would find loud stale audio
+    h.run (10.0); // fill the 10s capture so a runaway read would find loud stale audio
     h.set ("glitch_spansteps", 8.0f);
     h.tick (0);
     auto out = h.run (1.0); // one 8-step span at 120bpm

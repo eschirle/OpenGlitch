@@ -91,13 +91,14 @@ TEST_CASE ("regions: the saved form round-trips, off-grid and continuations incl
 
 TEST_CASE ("regions: swing moves the off-beat 16th and stretches between", "[regions]")
 {
-    REQUIRE (glitch::swungPosition (0.0, 0.5) == 0.0);
-    REQUIRE (glitch::swungPosition (1.0, 0.5) == 1.5);  // the off-beat lands half a 16th late
-    REQUIRE (glitch::swungPosition (2.0, 0.5) == 2.0);  // the next 8th is untouched
-    REQUIRE (glitch::swungPosition (0.5, 0.5) == 0.75); // first half stretched
-    REQUIRE (glitch::swungPosition (1.5, 0.5) == 1.75); // second half squeezed
-    REQUIRE (glitch::swungPosition (5.0, 0.2) == 5.2);
-    REQUIRE (glitch::swungPosition (5.0, 0.0) == 5.0);
+    auto swung = [] (double p, double s, double expected) { return std::abs (glitch::swungPosition (p, s) - expected) < 1e-12; };
+    REQUIRE (swung (0.0, 0.5, 0.0));
+    REQUIRE (swung (1.0, 0.5, 1.5));  // the off-beat lands half a 16th late
+    REQUIRE (swung (2.0, 0.5, 2.0));  // the next 8th is untouched
+    REQUIRE (swung (0.5, 0.5, 0.75)); // first half stretched
+    REQUIRE (swung (1.5, 0.5, 1.75)); // second half squeezed
+    REQUIRE (swung (5.0, 0.2, 5.2));
+    REQUIRE (swung (5.0, 0.0, 5.0));
 }
 
 TEST_CASE ("regions: the triple buffer hands over whole lists, never torn", "[regions]")

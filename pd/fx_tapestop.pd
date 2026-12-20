@@ -17,7 +17,7 @@
 #X obj 180 250 line~;
 #X obj 180 280 *~;
 #X obj 180 310 *~ 1;
-#X obj 180 340 clip~ 0 3900;
+#X obj 180 340 clip~ 0 9900;
 #X obj 180 380 vd~ glitchbufL;
 #X obj 320 380 vd~ glitchbufR;
 #X obj 20 380 r glitch_fx;

@@ -24,7 +24,7 @@
 #X obj 100 340 wrap~;
 #X obj 100 370 *~ 1;
 #X obj 60 405 -~;
-#X obj 60 435 clip~ 0 3900;
+#X obj 60 435 clip~ 0 9900;
 #X obj 60 470 vd~ glitchbufL;
 #X obj 220 470 vd~ glitchbufR;
 #X obj 20 470 r glitch_fx;

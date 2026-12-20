@@ -102,6 +102,10 @@ public:
     void randomizeSongBars (int firstBar, int numBars); // the DICE button in Song mode
     std::vector<int> getLoopCells() const;              // maxLoopSteps of them
     void setLoopCells (const std::vector<int>& cells);
+
+    // The longest region an effect can play at the current tempo and
+    // settings, in ticks (0 = no limit). See glitch::maxRegionMs.
+    std::int32_t getMaxRegionTicks (int effect) const noexcept;
     // Song length in bars: the timeline's scroll range. Hosts don't report the
     // length of a project, so it is a setting that grows as playback passes it.
     int getSongBars() const noexcept { return songBars.load (std::memory_order_relaxed); }
@@ -115,6 +119,8 @@ public:
     void setTimelineFollow (bool shouldFollow) noexcept { timelineFollow.store (shouldFollow, std::memory_order_relaxed); }
     int getTimelineScroll() const noexcept { return timelineScroll.load (std::memory_order_relaxed); } // first bar on screen
     void setTimelineScroll (int bar) noexcept { timelineScroll.store (juce::jlimit (0, maxSongBars - 1, bar), std::memory_order_relaxed); }
+    glitch::Snap getTimelineSnap() const noexcept { return (glitch::Snap) timelineSnap.load (std::memory_order_relaxed); }
+    void setTimelineSnap (glitch::Snap snap) noexcept { timelineSnap.store (juce::jlimit (0, 2, (int) snap), std::memory_order_relaxed); }
     double getEditorScale() const noexcept { return editorScale.load (std::memory_order_relaxed); }
     void setEditorScale (double scale) noexcept { editorScale.store (juce::jlimit (0.5, 2.5, scale), std::memory_order_relaxed); }
 
@@ -191,7 +197,7 @@ private:
     mutable juce::CriticalSection stateLock;
     juce::ValueTree songToTree() const;     // the song as a SONG node
     juce::ValueTree patternsToTree() const; // the banks as a PATTERNS node
-    void loadArrangementFrom (juce::ValueTree& state); // SONG, PATTERNS, and older forms; strips them from state
+    void loadArrangementFrom (juce::ValueTree& state); // SONG and PATTERNS; strips them from state
     void publishSong();                     // under stateLock
     void publishLoop();                     // under stateLock
     glitch::RegionList songRegions;                                    // guarded by stateLock
@@ -205,12 +211,14 @@ private:
     glitch::TripleBuffer<SongSnapshot> songBuffer;
     glitch::TripleBuffer<LoopSnapshot> loopBuffer;
     std::atomic<int> regionsVersion { 0 };
-    std::atomic<int> songBars { 32 }, timelineZoom { 1 }, timelineScroll { 0 };
+    std::atomic<int> songBars { 32 }, timelineZoom { 1 }, timelineScroll { 0 }, timelineSnap { 0 };
     std::atomic<bool> timelineFollow { true };
     std::atomic<double> editorScale { 1.0 };
     juce::RangedAudioParameter* lengthParam = nullptr;
     std::atomic<float>* lengthRaw = nullptr;
     std::atomic<float>* swingRaw = nullptr;
+    std::atomic<float>* tapestopSpeedRaw = nullptr;
+    std::atomic<float>* stretchSpeedRaw = nullptr;
     int activeSlot = 0;
     bool loadingPattern = false;
     std::atomic<bool> patternEdited { false }, patternSelected { false };

@@ -246,8 +246,8 @@ namespace
 {
     bool isEffect (int v) noexcept { return v >= 1 && v <= 9; }
 
-    // The region that sounds at the loop's last step (wrap-around owner).
-    int ownerIndex (const std::vector<Region>& rs, int wrapLength)
+    // The region that sounds at the loop's last tick (wrap-around owner).
+    int ownerIndex (const Regions& rs, std::int32_t wrapLength)
     {
         for (size_t i = 0; i < rs.size(); ++i)
             if (! rs[i].continuation && rs[i].contains (wrapLength - 1))
@@ -256,163 +256,165 @@ namespace
     }
 
     // Overwrite [r.start, r.end()): trim what it overlaps, keep the tails.
-    void insertInto (std::vector<Region>& rs, Region r)
+    void insertInto (Regions& rs, Region r)
     {
-        std::vector<Region> out;
-        out.reserve (rs.size() + 2);
-        for (const auto& e : rs)
+        glitch::replaceRange (rs, r.start, r.end(), { r });
+    }
+
+    // Sorted, and a continuation survives only while the region it continues
+    // still reaches the loop end with the same effect; otherwise it becomes a
+    // region of its own, so nothing changes colour behind the user's back.
+    Regions finish (Regions rs, const Limits& limits)
+    {
+        std::stable_sort (rs.begin(), rs.end(), [] (const Region& a, const Region& b) { return a.start < b.start; });
+        for (size_t i = 0; i < rs.size(); ++i)
         {
-            if (e.end() <= r.start || e.start >= r.end())
-            {
-                out.push_back (e);
+            if (! rs[i].continuation)
                 continue;
-            }
-            if (e.start < r.start)
-            {
-                auto left = e;
-                left.length = r.start - e.start;
-                out.push_back (left);
-            }
-            if (e.end() > r.end())
-            {
-                auto right = e;
-                right.start = r.end();
-                right.length = e.end() - r.end();
-                right.continuation = false;
-                out.push_back (right);
-            }
+            const int owner = i == 0 && limits.wrapLength > 0 ? ownerIndex (rs, limits.wrapLength) : -1;
+            if (i != 0 || owner < 0 || rs[(size_t) owner].effect != rs[i].effect)
+                rs[i].continuation = false;
         }
-        out.push_back (r);
-        rs = std::move (out);
+        glitch::normalise (rs, limits.size);
+        return rs;
     }
 
-    // Back to cell values. A continuation survives only while the region it
-    // continues still reaches the loop end with the same effect; otherwise it
-    // becomes a region of its own, so nothing changes colour behind the user's back.
-    Cells finish (std::vector<Region> rs, int wrapLength, size_t size)
+    // Within the lane, at least a tick long, and no longer than its effect allows.
+    Region clampRegion (Region r, const Limits& limits)
     {
-        std::sort (rs.begin(), rs.end(), [] (const Region& a, const Region& b) { return a.start < b.start; });
-        if (! rs.empty() && rs.front().continuation)
-        {
-            const int owner = ownerIndex (rs, wrapLength);
-            if (owner < 0 || rs[(size_t) owner].effect != rs.front().effect)
-                rs.front().continuation = false;
-        }
-        return cellsFrom (rs, size);
-    }
-
-    Region clampRegion (Region r, size_t size)
-    {
-        const int n = (int) size;
-        r.start = juce::jlimit (0, n - 1, r.start);
-        r.length = juce::jlimit (1, n - r.start, r.length);
+        r.start = juce::jlimit (0, juce::jmax (0, limits.size - 1), r.start);
+        r.length = juce::jlimit (1, juce::jmax (1, limits.size - r.start), r.length);
+        r.length = juce::jmin (r.length, juce::jmax (1, limits.longest (r.effect)));
         return r;
     }
 } // namespace
 
-// The cell conversions are the processor's (Regions.h), in cells instead of ticks.
-std::vector<Region> regionsFrom (const Cells& cells, int wrapLength)
+int regionAt (const Regions& regions, std::int64_t tick)
 {
-    constexpr int T = glitch::ticksPerSixteenth;
-    std::vector<Region> out;
-    for (const auto& r : glitch::regionsFromCells (cells, wrapLength))
-        out.push_back ({ r.start / T, r.length / T, (int) r.effect, r.continuation });
-    return out;
+    return glitch::regionIndexAt (regions, tick);
 }
 
-Cells cellsFrom (const std::vector<Region>& regions, size_t size)
+Regions inserted (const Regions& rs, const Limits& limits, Region region)
 {
-    constexpr int T = glitch::ticksPerSixteenth;
-    glitch::RegionList ticks;
-    ticks.reserve (regions.size());
-    for (const auto& r : regions)
-        if (r.length > 0 && isEffect (r.effect))
-            ticks.push_back ({ r.start * T, r.length * T, (std::int8_t) r.effect, r.continuation });
-    return glitch::cellsFromRegions (ticks, size);
-}
-
-int regionAt (const std::vector<Region>& regions, int cell)
-{
-    // Regions are sorted and disjoint: binary search keeps song-long lists fast.
-    auto it = std::upper_bound (regions.begin(), regions.end(), cell,
-                                [] (int c, const Region& r) { return c < r.start; });
-    if (it == regions.begin())
-        return -1;
-    --it;
-    return it->contains (cell) ? (int) (it - regions.begin()) : -1;
-}
-
-Cells inserted (const Cells& cells, int wrapLength, Region region)
-{
-    auto rs = regionsFrom (cells, wrapLength);
+    auto out = rs;
     region.continuation = false;
-    insertInto (rs, clampRegion (region, cells.size()));
-    return finish (rs, wrapLength, cells.size());
+    insertInto (out, clampRegion (region, limits));
+    return finish (out, limits);
 }
 
-Cells drawn (const Cells& cells, int wrapLength, int effect, int fromCell, int toCell)
+Regions drawn (const Regions& rs, const Limits& limits, int effect, std::int32_t from, std::int32_t to)
 {
-    const int lo = juce::jmin (fromCell, toCell), hi = juce::jmax (fromCell, toCell);
-    return inserted (cells, wrapLength, { lo, hi - lo + 1, effect, false });
+    const auto lo = juce::jmin (from, to), hi = juce::jmax (from, to);
+    return inserted (rs, limits, { lo, juce::jmax (1, hi - lo), (std::int8_t) effect, false });
 }
 
-Cells dropped (const Cells& cells, int wrapLength, int effect, int cell)
+Regions dropped (const Regions& rs, const Limits& limits, int effect, std::int32_t start, std::int32_t length)
 {
-    const auto rs = regionsFrom (cells, wrapLength);
-    const int idx = regionAt (rs, cell);
+    const int idx = regionAt (rs, start);
     if (idx >= 0)
-        return recoloured (cells, wrapLength, rs[(size_t) idx].start, effect);
-    return inserted (cells, wrapLength, { cell, 1, effect, false });
+        return recoloured (rs, limits, rs[(size_t) idx].start, effect);
+    return inserted (rs, limits, { start, length, (std::int8_t) effect, false });
 }
 
-Cells moved (const Cells& cells, int wrapLength, int regionCell, int newStart)
+Regions moved (const Regions& rs, const Limits& limits, std::int32_t regionTick, std::int32_t newStart)
 {
-    auto rs = regionsFrom (cells, wrapLength);
-    const int idx = regionAt (rs, regionCell);
+    auto out = rs;
+    const int idx = regionAt (out, regionTick);
     if (idx < 0)
-        return cells;
-    auto r = rs[(size_t) idx];
-    rs.erase (rs.begin() + idx);
-    r.start = juce::jlimit (0, (int) cells.size() - r.length, newStart);
+        return rs;
+    auto r = out[(size_t) idx];
+    out.erase (out.begin() + idx);
+    r.start = juce::jlimit (0, juce::jmax (0, limits.size - r.length), newStart);
     r.continuation = false;
-    insertInto (rs, r);
-    return finish (rs, wrapLength, cells.size());
+    insertInto (out, clampRegion (r, limits));
+    return finish (out, limits);
 }
 
-Cells resized (const Cells& cells, int wrapLength, int regionCell, int newStart, int newEnd)
+Regions resized (const Regions& rs, const Limits& limits, std::int32_t regionTick, std::int32_t newStart, std::int32_t newEnd)
 {
-    auto rs = regionsFrom (cells, wrapLength);
-    const int idx = regionAt (rs, regionCell);
+    auto out = rs;
+    const int idx = regionAt (out, regionTick);
     if (idx < 0)
-        return cells;
-    auto r = rs[(size_t) idx];
-    rs.erase (rs.begin() + idx);
-    r.start = juce::jlimit (0, (int) cells.size() - 1, newStart);
-    r.length = juce::jlimit (1, (int) cells.size() - r.start, newEnd - r.start);
-    r.continuation = r.continuation && r.start == 0; // dragging its end keeps it wrapping
-    insertInto (rs, r);
-    return finish (rs, wrapLength, cells.size());
+        return rs;
+    auto r = out[(size_t) idx];
+    out.erase (out.begin() + idx);
+    const bool startMoved = newStart != r.start;
+    newStart = juce::jlimit (0, juce::jmax (0, limits.size - 1), newStart);
+    newEnd = juce::jlimit (newStart + 1, juce::jmax (newStart + 1, limits.size), newEnd);
+    // Too long for the effect: the edge being dragged stops at the limit.
+    const auto longest = limits.longest (r.effect);
+    if (newEnd - newStart > longest)
+    {
+        if (startMoved && newEnd == r.end())
+            newStart = newEnd - longest;
+        else
+            newEnd = newStart + longest;
+    }
+    r.continuation = r.continuation && newStart == 0; // dragging its end keeps it wrapping
+    r.start = newStart;
+    r.length = newEnd - newStart;
+    insertInto (out, r);
+    return finish (out, limits);
 }
 
-Cells removed (const Cells& cells, int wrapLength, int regionCell)
+Regions removed (const Regions& rs, const Limits& limits, std::int32_t regionTick)
 {
-    auto rs = regionsFrom (cells, wrapLength);
-    const int idx = regionAt (rs, regionCell);
+    auto out = rs;
+    const int idx = regionAt (out, regionTick);
     if (idx < 0)
-        return cells;
-    rs.erase (rs.begin() + idx);
-    return finish (rs, wrapLength, cells.size());
+        return rs;
+    out.erase (out.begin() + idx);
+    return finish (out, limits);
 }
 
-Cells recoloured (const Cells& cells, int wrapLength, int regionCell, int effect)
+Regions recoloured (const Regions& rs, const Limits& limits, std::int32_t regionTick, int effect)
 {
-    auto rs = regionsFrom (cells, wrapLength);
-    const int idx = regionAt (rs, regionCell);
+    auto out = rs;
+    const int idx = regionAt (out, regionTick);
     if (idx < 0 || ! isEffect (effect))
-        return cells;
-    rs[(size_t) idx].effect = effect;
-    rs[(size_t) idx].continuation = false;
-    return finish (rs, wrapLength, cells.size());
+        return rs;
+    auto& r = out[(size_t) idx];
+    r.effect = (std::int8_t) effect;
+    r.continuation = false;
+    r.length = juce::jmin (r.length, juce::jmax (1, limits.longest (effect))); // the new effect's limit
+    return finish (out, limits);
+}
+
+std::int32_t snapDown (double tick, int snapTicks)
+{
+    return (std::int32_t) (std::floor (tick / snapTicks) * snapTicks);
+}
+
+std::int32_t snapNearest (double tick, int snapTicks)
+{
+    return (std::int32_t) (std::round (tick / snapTicks) * snapTicks);
+}
+
+juce::String lengthLabel (std::int32_t ticks, double bpm)
+{
+    // As a fraction of a whole note (16 16ths), reduced: 720 ticks = 3/16.
+    const int whole = 16 * glitch::ticksPerSixteenth;
+    const int wholes = ticks / whole;
+    int num = ticks % whole, den = whole;
+    juce::String music;
+    if (num > 0)
+    {
+        int a = num, b = den;
+        while (b != 0)
+        {
+            const int t = a % b;
+            a = b;
+            b = t;
+        }
+        num /= a;
+        den /= a;
+        music = juce::String (num) + "/" + juce::String (den);
+    }
+    if (wholes > 0)
+        music = juce::String (wholes) + (wholes == 1 ? " bar" : " bars") + (music.isNotEmpty() ? " + " + music : juce::String());
+    const double ms = (double) ticks / glitch::ticksPerSixteenth * 15000.0 / juce::jmax (1.0, bpm);
+    return music + juce::String::fromUTF8 (" \xc2\xb7 ") + (ms >= 1000.0 ? juce::String (ms / 1000.0, 2) + " s"
+                                                                          : juce::String ((int) std::lround (ms)) + " ms");
 }
 } // namespace timeline
 
@@ -430,15 +432,17 @@ const char* shortEffectName (int effectIndex)
 
 constexpr float paletteH = 30.0f, rulerY = 38.0f, rulerH = 20.0f, regionHeaderH = 18.0f;
 constexpr float overviewH = 12.0f, overviewGap = 5.0f;
-constexpr float nowW = 150.0f, chipGap = 5.0f;
+constexpr float nowW = 150.0f, snapW = 62.0f, chipGap = 5.0f;
 constexpr int binsPerCell = OpenGlitchAudioProcessor::scopeBinsPerStep;
-const juce::Colour limitColour { 0xffff5252 }; // past the song-mode limit
+constexpr int T = glitch::ticksPerSixteenth;
+const juce::Colour limitColour { 0xffff5252 }; // past the song-mode limit, and length limits
 } // namespace
 
 GlitchTimeline::GlitchTimeline (OpenGlitchAudioProcessor& proc)
     : processor (proc)
 {
     auto& state = proc.apvts;
+    swingRaw = state.getRawParameterValue ("seq_swing");
     if (auto* lengthParam = state.getParameter ("seq_length"))
     {
         lengthAttachment = std::make_unique<juce::ParameterAttachment> (
@@ -446,8 +450,7 @@ GlitchTimeline::GlitchTimeline (OpenGlitchAudioProcessor& proc)
             [this] (float v)
             {
                 patternLength = juce::jlimit (1, OpenGlitchAudioProcessor::maxLoopSteps, (int) std::lround (v));
-                if (! songMode)
-                    rebuildRegions();
+                repaint();
             });
         lengthAttachment->sendInitialUpdate();
     }
@@ -457,6 +460,7 @@ GlitchTimeline::GlitchTimeline (OpenGlitchAudioProcessor& proc)
     follow = proc.getTimelineFollow();
     scrollBar = proc.getTimelineScroll();
     songBars = proc.getSongBars();
+    snap = proc.getTimelineSnap();
 
     if (auto* modeParam = state.getParameter ("seq_mode"))
     {
@@ -466,7 +470,7 @@ GlitchTimeline::GlitchTimeline (OpenGlitchAudioProcessor& proc)
             {
                 songMode = v >= 0.5f;
                 selectedStart = -1;
-                rebuildRegions();
+                repaint();
             });
         modeAttachment->sendInitialUpdate();
     }
@@ -475,21 +479,22 @@ GlitchTimeline::GlitchTimeline (OpenGlitchAudioProcessor& proc)
     setMouseClickGrabsKeyboardFocus (true);
 }
 
-void GlitchTimeline::rebuildRegions()
-{
-    regions = timeline::regionsFrom (cells(), wrapLength());
-    repaint();
-}
-
 void GlitchTimeline::syncFromProcessor()
 {
     const int version = processor.getRegionsVersion();
     if (version == syncedVersion)
         return;
-    songCells = processor.getSongCells();
-    loopCells = processor.getLoopCells();
+    songRegions = processor.getSongRegions();
+    loopRegions = processor.getLoopRegions();
     syncedVersion = version;
-    rebuildRegions();
+    repaint();
+}
+
+void GlitchTimeline::setSnap (glitch::Snap newSnap)
+{
+    snap = newSnap;
+    processor.setTimelineSnap (newSnap);
+    repaint();
 }
 
 // --- view ------------------------------------------------------------------
@@ -510,9 +515,42 @@ int GlitchTimeline::contentEnd() const noexcept
     return songMode ? songBars * 16 : patternLength;
 }
 
+std::int32_t GlitchTimeline::wrapLength() const noexcept
+{
+    return songMode ? 0 : patternLength * T;
+}
+
+timeline::Limits GlitchTimeline::limits() const
+{
+    timeline::Limits l;
+    l.size = songMode ? OpenGlitchAudioProcessor::songTickLimit : OpenGlitchAudioProcessor::loopTickLimit;
+    l.wrapLength = wrapLength();
+    for (int fx = 1; fx <= 9; ++fx)
+        l.maxLength[(size_t) fx] = processor.getMaxRegionTicks (fx);
+    return l;
+}
+
 long long GlitchTimeline::songIndexOf (int cell) const noexcept
 {
     return songMode ? (long long) cell : cycleStart + cell;
+}
+
+// Swing follows the song's 16ths (in Loop mode, this pass's), so the cell
+// is shifted to its song position, swung there, and shifted back.
+double GlitchTimeline::swungCell (double cell) const noexcept
+{
+    if (swing <= 0.0)
+        return cell;
+    const double base = (double) songIndexOf (0);
+    return glitch::swungPosition (base + cell, swing) - base;
+}
+
+double GlitchTimeline::unswungCell (double cell) const noexcept
+{
+    if (swing <= 0.0)
+        return cell;
+    const double base = (double) songIndexOf (0);
+    return glitch::unswungPosition (base + cell, swing) - base;
 }
 
 void GlitchTimeline::scrollToBar (int bar)
@@ -551,8 +589,13 @@ juce::Rectangle<float> GlitchTimeline::paletteBounds() const
 
 juce::Rectangle<float> GlitchTimeline::chipBounds (int effect) const
 {
-    const float chipW = ((float) getWidth() - nowW - 9.0f * chipGap) / 9.0f;
+    const float chipW = ((float) getWidth() - nowW - snapW - 10.0f * chipGap) / 9.0f;
     return { (float) (effect - 1) * (chipW + chipGap), 2.0f, chipW, paletteH - 4.0f };
+}
+
+juce::Rectangle<float> GlitchTimeline::snapBounds() const
+{
+    return { (float) getWidth() - nowW - snapW, 2.0f, snapW, paletteH - 4.0f };
 }
 
 juce::Rectangle<float> GlitchTimeline::rulerBounds() const
@@ -579,18 +622,30 @@ float GlitchTimeline::cellX (double cell) const
     return lane.getX() + (float) ((cell - viewStart()) * (double) lane.getWidth() / viewCells());
 }
 
-int GlitchTimeline::cellAt (float x) const
+float GlitchTimeline::tickX (double tick) const
 {
-    const auto lane = laneBounds();
-    const int local = (int) std::floor ((x - lane.getX()) * (float) viewCells() / lane.getWidth());
-    return viewStart() + juce::jlimit (0, viewCells() - 1, local);
+    return cellX (swungCell (tick / T));
 }
 
-int GlitchTimeline::boundaryAt (float x) const
+double GlitchTimeline::tickAt (float x) const
 {
     const auto lane = laneBounds();
-    const int local = (int) std::lround ((x - lane.getX()) * (float) viewCells() / lane.getWidth());
-    return viewStart() + juce::jlimit (0, viewCells(), local);
+    const double cell = viewStart() + juce::jlimit (0.0, (double) viewCells(),
+                                                    (double) (x - lane.getX()) * viewCells() / lane.getWidth());
+    return unswungCell (cell) * T;
+}
+
+std::int32_t GlitchTimeline::unitAt (float x) const
+{
+    const int unit = snapSize();
+    const auto first = viewStart() * T, last = (viewStart() + viewCells()) * T - unit;
+    return juce::jlimit (first, juce::jmax (first, last), timeline::snapDown (tickAt (x), unit));
+}
+
+std::int32_t GlitchTimeline::boundaryAt (float x) const
+{
+    const auto first = viewStart() * T, last = (viewStart() + viewCells()) * T;
+    return juce::jlimit (first, last, timeline::snapNearest (tickAt (x), snapSize()));
 }
 
 int GlitchTimeline::effectChipAt (juce::Point<float> p) const
@@ -607,12 +662,13 @@ int GlitchTimeline::regionIndexAt (juce::Point<float> p, Edge& edge) const
     const auto lane = laneBounds();
     if (! lane.contains (p))
         return -1;
-    const int idx = timeline::regionAt (regions, cellAt (p.x));
+    const auto& rs = currentRegions();
+    const int idx = timeline::regionAt (rs, (std::int64_t) std::floor (tickAt (p.x)));
     if (idx < 0)
         return -1;
 
-    const auto& r = regions[(size_t) idx];
-    const float x0 = cellX (r.start), x1 = cellX (r.end());
+    const auto& r = rs[(size_t) idx];
+    const float x0 = tickX (r.start), x1 = tickX (r.end());
     const float grip = juce::jmin (7.0f, (x1 - x0) * 0.25f);
     // Only edges that are on screen can be grabbed.
     if (x0 >= lane.getX() && p.x < x0 + grip)
@@ -623,34 +679,22 @@ int GlitchTimeline::regionIndexAt (juce::Point<float> p, Edge& edge) const
 }
 
 // --- edits -----------------------------------------------------------------
-void GlitchTimeline::commit (const timeline::Cells& next)
+void GlitchTimeline::commit (const timeline::Regions& next)
 {
+    if (next == currentRegions())
+        return;
     if (songMode)
     {
-        int first = -1, last = -1;
-        for (int c = 0; c < (int) next.size(); ++c)
-        {
-            if (next[(size_t) c] != songCells[(size_t) c])
-            {
-                if (first < 0)
-                    first = c;
-                last = c;
-            }
-        }
-        if (first >= 0)
-        {
-            processor.writeSongCells (first, timeline::Cells (next.begin() + first, next.begin() + last + 1));
-            std::copy (next.begin() + first, next.begin() + last + 1, songCells.begin() + first);
-            syncedVersion = processor.getRegionsVersion();
-        }
+        processor.setSongRegions (next);
+        songRegions = processor.getSongRegions();
     }
-    else if (next != loopCells)
+    else
     {
-        processor.setLoopCells (next);
-        loopCells = next;
-        syncedVersion = processor.getRegionsVersion();
+        processor.setLoopRegions (next);
+        loopRegions = processor.getLoopRegions();
     }
-    rebuildRegions();
+    syncedVersion = processor.getRegionsVersion();
+    repaint();
 }
 
 void GlitchTimeline::selectEffect (int effect)
@@ -663,52 +707,59 @@ void GlitchTimeline::selectEffect (int effect)
     repaint();
 }
 
-void GlitchTimeline::dropEffect (int effect, int cell)
+void GlitchTimeline::dropEffect (int effect, int tick)
 {
-    commit (timeline::dropped (cells(), wrapLength(), effect, cell));
-    const int idx = timeline::regionAt (regions, cell);
-    selectedStart = idx >= 0 ? regions[(size_t) idx].start : -1;
+    // Onto a region: recolour it. Onto empty lane: the grid cell there.
+    const auto& rs = currentRegions();
+    if (const int hit = timeline::regionAt (rs, tick); hit >= 0)
+        commit (timeline::recoloured (rs, limits(), rs[(size_t) hit].start, effect));
+    else
+        commit (timeline::inserted (rs, limits(), { timeline::snapDown (tick, snapSize()), snapSize(), (std::int8_t) effect, false }));
+    const int idx = timeline::regionAt (currentRegions(), tick);
+    selectedStart = idx >= 0 ? currentRegions()[(size_t) idx].start : -1;
 }
 
-void GlitchTimeline::drawRegion (int effect, int fromCell, int toCell)
+void GlitchTimeline::drawRegion (int effect, int fromTick, int toTick)
 {
-    commit (timeline::drawn (cells(), wrapLength(), effect, fromCell, toCell));
-    selectedStart = juce::jmin (fromCell, toCell);
+    commit (timeline::drawn (currentRegions(), limits(), effect, fromTick, toTick));
+    selectedStart = juce::jmin (fromTick, toTick);
 }
 
-int GlitchTimeline::moveLimit (int length) const noexcept
+std::int32_t GlitchTimeline::moveLimit (std::int32_t length) const noexcept
 {
     // A loop region stays inside the bars on screen (steps past them are
     // hidden and never play); a song region may run on past the window.
-    const int end = songMode ? (int) cells().size() : viewStart() + viewCells();
+    const auto end = songMode ? OpenGlitchAudioProcessor::songTickLimit : (viewStart() + viewCells()) * T;
     return juce::jmax (0, end - length);
 }
 
-void GlitchTimeline::moveRegion (int regionCell, int newStart)
+void GlitchTimeline::moveRegion (int regionTick, int newStart)
 {
-    const int idx = timeline::regionAt (regions, regionCell);
+    const auto& rs = currentRegions();
+    const int idx = timeline::regionAt (rs, regionTick);
     if (idx < 0)
         return;
-    const int start = juce::jlimit (0, moveLimit (regions[(size_t) idx].length), newStart);
-    commit (timeline::moved (cells(), wrapLength(), regionCell, start));
+    const auto start = juce::jlimit (0, moveLimit (rs[(size_t) idx].length), newStart);
+    commit (timeline::moved (rs, limits(), regionTick, start));
     selectedStart = start;
 }
 
-void GlitchTimeline::resizeRegion (int regionCell, int newStart, int newEnd)
+void GlitchTimeline::resizeRegion (int regionTick, int newStart, int newEnd)
 {
-    commit (timeline::resized (cells(), wrapLength(), regionCell, newStart, newEnd));
-    selectedStart = juce::jlimit (0, (int) cells().size() - 1, newStart);
+    commit (timeline::resized (currentRegions(), limits(), regionTick, newStart, newEnd));
+    const int idx = timeline::regionAt (currentRegions(), juce::jmax (0, newEnd - 1));
+    selectedStart = idx >= 0 ? currentRegions()[(size_t) idx].start : -1;
 }
 
-void GlitchTimeline::removeRegion (int regionCell)
+void GlitchTimeline::removeRegion (int regionTick)
 {
-    commit (timeline::removed (cells(), wrapLength(), regionCell));
+    commit (timeline::removed (currentRegions(), limits(), regionTick));
     selectedStart = -1;
 }
 
-void GlitchTimeline::recolourRegion (int regionCell, int effect)
+void GlitchTimeline::recolourRegion (int regionTick, int effect)
 {
-    commit (timeline::recoloured (cells(), wrapLength(), regionCell, effect));
+    commit (timeline::recoloured (currentRegions(), limits(), regionTick, effect));
 }
 
 void GlitchTimeline::clearAll()
@@ -720,7 +771,7 @@ void GlitchTimeline::clearAll()
     }
     else
     {
-        commit (timeline::Cells (loopCells.size(), 0));
+        commit ({});
     }
     selectedStart = -1;
 }
@@ -733,12 +784,12 @@ void GlitchTimeline::diceVisible()
     syncFromProcessor();
 }
 
-void GlitchTimeline::showRegionMenu (int regionCell)
+void GlitchTimeline::showRegionMenu (int regionTick)
 {
-    const int idx = timeline::regionAt (regions, regionCell);
+    const int idx = timeline::regionAt (currentRegions(), regionTick);
     if (idx < 0)
         return;
-    const auto region = regions[(size_t) idx];
+    const auto region = currentRegions()[(size_t) idx];
 
     juce::PopupMenu menu;
     menu.addSectionHeader ("Change effect");
@@ -764,6 +815,23 @@ void GlitchTimeline::showRegionMenu (int regionCell)
                         });
 }
 
+void GlitchTimeline::showSnapMenu()
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Snap edits to");
+    menu.addItem (1, "1/16 notes", true, snap == glitch::Snap::sixteenth);
+    menu.addItem (2, "1/32 notes", true, snap == glitch::Snap::thirtySecond);
+    menu.addItem (3, "1/16 triplets", true, snap == glitch::Snap::sixteenthTriplet);
+    juce::Component::SafePointer<GlitchTimeline> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (
+                            localAreaToGlobal (snapBounds().toNearestInt())),
+                        [safe] (int result)
+                        {
+                            if (safe != nullptr && result > 0)
+                                safe->setSnap ((glitch::Snap) (result - 1));
+                        });
+}
+
 // --- mouse -----------------------------------------------------------------
 void GlitchTimeline::mouseDown (const juce::MouseEvent& e)
 {
@@ -779,6 +847,12 @@ void GlitchTimeline::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
+    if (snapBounds().contains (e.position))
+    {
+        showSnapMenu();
+        return;
+    }
+
     if (songMode && overviewBounds().contains (e.position))
     {
         drag = Drag::overview;
@@ -791,28 +865,29 @@ void GlitchTimeline::mouseDown (const juce::MouseEvent& e)
 
     Edge edge = Edge::none;
     const int idx = regionIndexAt (e.position, edge);
-    const int cell = cellAt (e.position.x);
+    const auto unit = unitAt (e.position.x);
+    const auto& rs = currentRegions();
 
     if (e.mods.isPopupMenu())
     {
         if (idx >= 0)
         {
-            selectedStart = regions[(size_t) idx].start;
+            selectedStart = rs[(size_t) idx].start;
             showRegionMenu (selectedStart);
         }
         else
         {
             juce::PopupMenu menu;
-            menu.addSectionHeader ("Add at " + positionLabel (songIndexOf (cell), true));
+            menu.addSectionHeader ("Add at " + positionLabel (songIndexOf (unit / T), true));
             for (int fx = 1; fx <= 9; ++fx)
                 menu.addColouredItem (fx, glitch::effectName (fx), glitch::effectColour (fx));
             juce::Component::SafePointer<GlitchTimeline> safe (this);
             menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(),
-                                [safe, cell] (int fx)
+                                [safe, unit] (int fx)
                                 {
                                     if (safe != nullptr && fx > 0)
                                     {
-                                        safe->dropEffect (fx, cell);
+                                        safe->dropEffect (fx, unit);
                                         safe->selectEffect (fx);
                                     }
                                 });
@@ -821,29 +896,27 @@ void GlitchTimeline::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
-    dragOrigin = cells();
+    dragOrigin = rs;
     if (idx >= 0)
     {
-        const auto& r = regions[(size_t) idx];
+        const auto& r = rs[(size_t) idx];
         selectedStart = r.start;
         dragRegionStart = r.start;
         dragRegionEnd = r.end();
+        dragGrabTick = tickAt (e.position.x);
         selectEffect (r.effect); // the knobs and the draw colour follow the pick
         if (edge == Edge::start)
             drag = Drag::resizeStart;
         else if (edge == Edge::end)
             drag = Drag::resizeEnd;
         else
-        {
             drag = Drag::move;
-            dragGrabOffset = cell - r.start;
-        }
     }
     else
     {
         drag = Drag::draw;
-        dragAnchor = cell;
-        drawRegion (brush, cell, cell);
+        dragAnchor = unit;
+        drawRegion (brush, unit, unit + snapSize());
         if (onEffectTouched)
             onEffectTouched (brush);
     }
@@ -855,35 +928,39 @@ void GlitchTimeline::mouseDrag (const juce::MouseEvent& e)
     lastMouseActivityMs = juce::Time::getMillisecondCounter();
     mousePos = e.position;
     const float x = e.position.x;
+    const int unit = snapSize();
 
     switch (drag)
     {
         case Drag::draw:
         {
-            const int cell = cellAt (x);
-            commit (timeline::drawn (dragOrigin, wrapLength(), brush, dragAnchor, cell));
-            selectedStart = juce::jmin (dragAnchor, cell);
+            const auto at = unitAt (x);
+            const auto lo = juce::jmin (dragAnchor, at), hi = juce::jmax (dragAnchor, at) + unit;
+            commit (timeline::drawn (dragOrigin, limits(), brush, lo, hi));
+            selectedStart = lo;
             break;
         }
         case Drag::move:
         {
-            const int newStart = juce::jlimit (0, moveLimit (dragRegionEnd - dragRegionStart),
-                                               cellAt (x) - dragGrabOffset);
-            commit (timeline::moved (dragOrigin, wrapLength(), dragRegionStart, newStart));
+            const auto length = dragRegionEnd - dragRegionStart;
+            const auto wanted = timeline::snapNearest (dragRegionStart + (tickAt (x) - dragGrabTick), unit);
+            const auto newStart = juce::jlimit (0, moveLimit (length), wanted);
+            commit (timeline::moved (dragOrigin, limits(), dragRegionStart, newStart));
             selectedStart = newStart;
             break;
         }
         case Drag::resizeStart:
         {
-            const int newStart = juce::jmin (boundaryAt (x), dragRegionEnd - 1);
-            commit (timeline::resized (dragOrigin, wrapLength(), dragRegionStart, newStart, dragRegionEnd));
-            selectedStart = newStart;
+            const auto newStart = juce::jmin (boundaryAt (x), dragRegionEnd - unit);
+            commit (timeline::resized (dragOrigin, limits(), dragRegionStart, juce::jmax (0, newStart), dragRegionEnd));
+            const int idx = timeline::regionAt (currentRegions(), dragRegionEnd - 1);
+            selectedStart = idx >= 0 ? currentRegions()[(size_t) idx].start : -1;
             break;
         }
         case Drag::resizeEnd:
         {
-            const int newEnd = juce::jmax (boundaryAt (x), dragRegionStart + 1);
-            commit (timeline::resized (dragOrigin, wrapLength(), dragRegionStart, dragRegionStart, newEnd));
+            const auto newEnd = juce::jmax (boundaryAt (x), dragRegionStart + unit);
+            commit (timeline::resized (dragOrigin, limits(), dragRegionStart, dragRegionStart, newEnd));
             break;
         }
         case Drag::overview:
@@ -905,7 +982,7 @@ void GlitchTimeline::mouseUp (const juce::MouseEvent& e)
 {
     lastMouseActivityMs = juce::Time::getMillisecondCounter();
     if (drag == Drag::chip && laneBounds().contains (e.position))
-        dropEffect (chipDragEffect, cellAt (e.position.x));
+        dropEffect (chipDragEffect, (int) std::floor (tickAt (e.position.x)));
     drag = Drag::none;
     repaint();
 }
@@ -914,7 +991,7 @@ void GlitchTimeline::mouseDoubleClick (const juce::MouseEvent& e)
 {
     Edge edge = Edge::none;
     if (const int idx = regionIndexAt (e.position, edge); idx >= 0 && ! e.mods.isPopupMenu())
-        removeRegion (regions[(size_t) idx].start);
+        removeRegion (currentRegions()[(size_t) idx].start);
 }
 
 void GlitchTimeline::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
@@ -954,7 +1031,7 @@ void GlitchTimeline::mouseMove (const juce::MouseEvent& e)
     const int idx = regionIndexAt (e.position, edge);
     if (effectChipAt (e.position) > 0)
         setMouseCursor (juce::MouseCursor::DraggingHandCursor);
-    else if (songMode && overviewBounds().contains (e.position))
+    else if (snapBounds().contains (e.position) || (songMode && overviewBounds().contains (e.position)))
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
     else if (idx >= 0 && edge != Edge::none)
         setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
@@ -975,7 +1052,7 @@ void GlitchTimeline::mouseExit (const juce::MouseEvent&)
 
 bool GlitchTimeline::keyPressed (const juce::KeyPress& key)
 {
-    if (selectedStart < 0 || timeline::regionAt (regions, selectedStart) < 0)
+    if (selectedStart < 0 || timeline::regionAt (currentRegions(), selectedStart) < 0)
         return false;
     if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
     {
@@ -984,7 +1061,7 @@ bool GlitchTimeline::keyPressed (const juce::KeyPress& key)
     }
     if (key == juce::KeyPress::leftKey || key == juce::KeyPress::rightKey)
     {
-        moveRegion (selectedStart, selectedStart + (key == juce::KeyPress::leftKey ? -1 : 1));
+        moveRegion (selectedStart, selectedStart + (key == juce::KeyPress::leftKey ? -snapSize() : snapSize()));
         return true;
     }
     return false;
@@ -997,27 +1074,38 @@ juce::String GlitchTimeline::getTooltip()
 
     const auto pos = getMouseXYRelative().toFloat();
     if (const int chip = effectChipAt (pos); chip > 0)
-        return juce::String (glitch::effectName (chip)) + ": " + glitch::effectBlurb (chip)
-               + "\n\nDrag it onto the timeline to drop it on a 16th note (dropping it on a "
-                 "region recolours that region). Or click to select it, then click-drag "
-                 "on the timeline to draw it.";
+    {
+        auto tip = juce::String (glitch::effectName (chip)) + ": " + glitch::effectBlurb (chip)
+                   + "\n\nDrag it onto the timeline to drop it on the grid (dropping it on a "
+                     "region recolours that region). Or click to select it, then click-drag "
+                     "on the timeline to draw it.";
+        if (const auto most = processor.getMaxRegionTicks (chip); most > 0)
+            tip << "\n\nIt plays back recent audio, so a region of it can last up to "
+                << timeline::lengthLabel (most, processor.getDisplayBpm()).fromLastOccurrenceOf (juce::String::fromUTF8 ("\xc2\xb7 "), false, false)
+                << " at this tempo.";
+        return tip;
+    }
+
+    if (snapBounds().contains (pos))
+        return "Snap: the grid every edit lands on. 1/16 notes, 1/32 notes, or 1/16 triplets.";
 
     if (songMode && overviewBounds().contains (pos))
         return "The whole song. Click or drag to jump there; the box is what's on screen.";
 
     if (rulerBounds().contains (pos))
-        return songMode ? juce::String ("Song position (bar.beat). Scroll with the wheel or the "
-                                        "strip below, or turn on FOLLOW.")
+        return songMode ? juce::String ("Song position (bar.beat), with the time at each bar at this "
+                                        "tempo. Scroll with the wheel or the strip below, or turn on FOLLOW.")
                         : juce::String ("Song position (bar.beat) of the current pass through the "
-                                        "pattern loop. The pattern repeats every Length steps.");
+                                        "pattern loop, with the time at each bar. The pattern repeats "
+                                        "every Length steps.");
 
     Edge edge = Edge::none;
     if (const int idx = regionIndexAt (pos, edge); idx >= 0)
     {
-        const auto& r = regions[(size_t) idx];
+        const auto& r = currentRegions()[(size_t) idx];
         auto tip = juce::String (glitch::effectName (r.effect)) + ", "
-                   + (songMode ? positionLabel (r.start, true) + " to " + positionLabel (r.end() - 1, true)
-                               : "steps " + juce::String (r.start + 1) + "-" + juce::String (r.end()))
+                   + positionLabel (songIndexOf (r.start / T), true) + ", "
+                   + timeline::lengthLabel (r.length, processor.getDisplayBpm())
                    + ": " + glitch::effectBlurb (r.effect);
         if (r.continuation)
             tip << "\n\nThis carries on the region that wraps around from the end of the loop.";
@@ -1049,15 +1137,16 @@ void GlitchTimeline::refresh()
     songBars = processor.getSongBars();
     if (const bool f = processor.getTimelineFollow(); f != follow)
         follow = f;
+    swing = swingRaw != nullptr ? (double) swingRaw->load() : 0.0;
 
     const int step = processor.getCurrentStep();
     if (step != playStep)
     {
         playStep = step;
-        const auto& c = cells();
-        if (step >= 0 && step < (int) c.size() && c[(size_t) step] >= 1 && c[(size_t) step] <= 9)
+        const int idx = step >= 0 ? timeline::regionAt (currentRegions(), (std::int64_t) step * T) : -1;
+        if (idx >= 0 && currentRegions()[(size_t) idx].start == step * T && ! currentRegions()[(size_t) idx].continuation)
         {
-            flashCell = step; // a fresh trigger flares its region
+            flashTick = step * T; // a fresh trigger flares its region
             flashAmount = 1.0f;
         }
     }
@@ -1104,7 +1193,7 @@ juce::String GlitchTimeline::positionLabel (long long sixteenth, bool withSixtee
 // --- painting ----------------------------------------------------------------
 void GlitchTimeline::paint (juce::Graphics& g)
 {
-    // The playhead in cells: within the loop in Loop mode, the song 16th in Song mode.
+    // The playhead in 16ths, as heard: within the loop in Loop mode, the song 16th in Song mode.
     double playCell = -1.0;
     if (songPos >= 0.0)
         playCell = songMode ? songPos : std::fmod (songPos, (double) patternLength);
@@ -1138,6 +1227,29 @@ void GlitchTimeline::paintPalette (juce::Graphics& g)
                           r.reduced (3.0f, 0.0f).toNearestInt(), juce::Justification::centred, 1, 0.8f);
     }
 
+    // SNAP: the grid edits land on.
+    {
+        const auto r = snapBounds().withTrimmedLeft (chipGap);
+        const bool hover = mouseInside && r.contains (mousePos);
+        g.setColour (hover ? cellOff.brighter (0.15f) : cellOff);
+        g.fillRoundedRectangle (r, 4.0f);
+        g.setColour (cellStroke.brighter (0.4f));
+        g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
+        auto inner = r.reduced (6.0f, 0.0f);
+        g.setFont (juce::Font (juce::FontOptions (8.5f)).boldened());
+        g.setColour (textDim);
+        g.drawText ("SNAP", inner.removeFromTop (inner.getHeight() * 0.45f).translated (0.0f, 2.0f),
+                    juce::Justification::centredLeft);
+        g.setFont (juce::Font (juce::FontOptions (10.5f)).boldened());
+        g.setColour (text);
+        g.drawText (glitch::snapName (snap), inner.translated (0.0f, -1.0f), juce::Justification::centredLeft);
+        juce::Path caret;
+        const float cx = r.getRight() - 9.0f, cy = r.getCentreY();
+        caret.addTriangle (cx - 3.5f, cy - 1.5f, cx + 3.5f, cy - 1.5f, cx, cy + 2.5f);
+        g.setColour (textDim);
+        g.fillPath (caret);
+    }
+
     // NOW readout: the effect sounding this instant, and where in the song.
     const auto box = juce::Rectangle<float> ((float) getWidth() - nowW + 6.0f, 2.0f, nowW - 6.0f, paletteH - 4.0f);
     g.setColour (juce::Colour (0xff0d1f16));
@@ -1164,8 +1276,10 @@ void GlitchTimeline::paintPalette (juce::Graphics& g)
     }
     else
     {
-        const int idx = timeline::regionAt (regions, playStep);
-        const int fx = idx >= 0 ? regions[(size_t) idx].effect : 0;
+        const double here = songMode ? songPos : std::fmod (songPos, (double) patternLength);
+        const auto& rs = currentRegions();
+        const int idx = timeline::regionAt (rs, (std::int64_t) std::floor (unswungCell (here) * T));
+        const int fx = idx >= 0 ? (int) rs[(size_t) idx].effect : 0;
         g.setFont (juce::Font (juce::FontOptions (11.0f)).boldened());
         g.setColour (fx > 0 ? glitch::effectColour (fx) : text.withAlpha (0.7f));
         g.drawText (juce::String (glitch::effectName (fx)).toUpperCase(), inner, juce::Justification::centredLeft);
@@ -1182,12 +1296,21 @@ void GlitchTimeline::paintRuler (juce::Graphics& g, double playCell)
     g.setColour (juce::Colour (0xff1a1e24));
     g.fillRoundedRectangle (ruler, 3.0f);
 
+    const double bpm = juce::jmax (1.0, (double) processor.getDisplayBpm());
+    auto timeLabel = [bpm] (long long sixteenth)
+    {
+        const double seconds = (double) sixteenth * 15.0 / bpm;
+        const int minutes = (int) (seconds / 60.0);
+        return juce::String (minutes) + ":" + juce::String (seconds - minutes * 60.0, 1).paddedLeft ('0', 4);
+    };
+
     const int first = viewStart(), count = viewCells();
+    const float beatW = (float) (cellX (first + 4) - cellX (first));
     for (int i = 0; i <= count; ++i)
     {
         const int cell = first + i;
-        const float x = cellX (cell);
         const long long at = songIndexOf (cell);
+        const float x = cellX (swungCell (cell)); // off-beat 16ths sound (and show) late
         const bool inPlay = cell < contentEnd();
         const bool bar = at % 16 == 0, beat = at % 4 == 0;
         if (! beat && count > 32)
@@ -1198,12 +1321,27 @@ void GlitchTimeline::paintRuler (juce::Graphics& g, double playCell)
 
         if (beat && i < count)
         {
-            g.setFont (juce::Font (juce::FontOptions (bar ? 10.5f : 9.5f)).withStyle (
-                bar ? juce::Font::bold : juce::Font::plain));
+            const auto font = juce::Font (juce::FontOptions (bar ? 10.5f : 9.5f)).withStyle (
+                bar ? juce::Font::bold : juce::Font::plain);
+            const auto label = positionLabel (at, false);
+            g.setFont (font);
             g.setColour ((bar ? text : textDim).withAlpha (inPlay ? 1.0f : 0.3f));
-            g.drawText (positionLabel (at, false),
-                        juce::Rectangle<float> (x + 3.0f, ruler.getY(), 40.0f, ruler.getHeight() - 4.0f),
-                        juce::Justification::centredLeft);
+            const auto area = juce::Rectangle<float> (x + 3.0f, ruler.getY(), beatW - 4.0f, ruler.getHeight() - 4.0f);
+            g.drawText (label, area, juce::Justification::centredLeft);
+
+            // The time at each bar, where there's room before the next label.
+            if (bar)
+            {
+                const float used = juce::GlyphArrangement::getStringWidth (font, label) + 6.0f;
+                const auto time = timeLabel (at);
+                const auto small = juce::Font (juce::FontOptions (9.0f));
+                if (juce::GlyphArrangement::getStringWidth (small, time) + used < area.getWidth())
+                {
+                    g.setFont (small);
+                    g.setColour (lcd.withAlpha (inPlay ? 0.55f : 0.2f));
+                    g.drawText (time, area.withTrimmedLeft (used), juce::Justification::centredLeft);
+                }
+            }
         }
     }
 
@@ -1221,8 +1359,10 @@ void GlitchTimeline::paintLane (juce::Graphics& g, double playCell)
 {
     using namespace glitch::palette;
     const auto lane = laneBounds();
-    const int first = viewStart(), count = viewCells(), last = first + count; // [first, last)
+    const int first = viewStart(), count = viewCells(), last = first + count; // [first, last), 16ths
+    const std::int32_t firstTick = first * T, lastTick = last * T;
     const float cellW = lane.getWidth() / (float) count;
+    const auto& rs = currentRegions();
 
     g.setColour (juce::Colour (0xff13161b));
     g.fillRoundedRectangle (lane, 4.0f);
@@ -1230,51 +1370,44 @@ void GlitchTimeline::paintLane (juce::Graphics& g, double playCell)
     juce::Graphics::ScopedSaveState clip (g);
     g.reduceClipRegion (lane.toNearestInt());
 
-    // Beat bands so the 16th grid reads in fours.
-    for (int cell = first; cell < last; ++cell)
+    // Beat bands so the grid reads in fours (beats are even 16ths: swing never moves them).
+    for (int cell = first; cell < last; cell += 4)
     {
         if ((songIndexOf (cell) / 4) % 2 == 1)
         {
             g.setColour (juce::Colours::white.withAlpha (0.025f));
-            g.fillRect (cellX (cell), lane.getY(), cellW, lane.getHeight());
+            g.fillRect (cellX (cell), lane.getY(), cellW * 4.0f, lane.getHeight());
         }
     }
 
-    // Regions on screen, and who owns each visible cell (for the waveform).
+    // Regions on screen.
     std::vector<size_t> visible;
-    std::vector<int> ownerFx ((size_t) count, 0);
-    for (size_t i = 0; i < regions.size(); ++i)
-    {
-        const auto& r = regions[i];
-        if (r.end() <= first || r.start >= last)
-            continue;
-        visible.push_back (i);
-        for (int k = juce::jmax (r.start, first); k < juce::jmin (r.end(), last); ++k)
-            ownerFx[(size_t) (k - first)] = r.effect;
-    }
-    const int playIdx = playStep >= 0 ? timeline::regionAt (regions, playStep) : -1;
+    for (size_t i = 0; i < rs.size(); ++i)
+        if (rs[i].end() > firstTick && rs[i].start < lastTick)
+            visible.push_back (i);
+    const int playIdx = playCell >= 0.0 ? timeline::regionAt (rs, (std::int64_t) std::floor (unswungCell (playCell) * T)) : -1;
     auto regionRect = [&] (const timeline::Region& r)
     {
-        return juce::Rectangle<float> (cellX (r.start), lane.getY(), cellX (r.end()) - cellX (r.start),
+        return juce::Rectangle<float> (tickX (r.start), lane.getY(), tickX (r.end()) - tickX (r.start),
                                        lane.getHeight()).reduced (1.0f);
     };
     auto flareOf = [&] (const timeline::Region& r)
     {
-        return r.contains (flashCell) ? flashAmount : 0.0f;
+        return r.contains (flashTick) ? flashAmount : 0.0f;
     };
 
     // Region bodies sit behind the waveform.
     for (auto i : visible)
     {
-        const auto& r = regions[i];
+        const auto& r = rs[i];
         g.setColour (glitch::effectColour (r.effect).withAlpha (
             0.12f + ((int) i == playIdx ? 0.12f : 0.0f) + 0.18f * flareOf (r)));
         g.fillRoundedRectangle (regionRect (r), 3.0f);
     }
 
     // Live waveform: input as a faint ghost, output on top in the colour of
-    // whatever effect owns that 16th. Ahead of the playhead is the previous
-    // pass, drawn dimmer.
+    // whatever effect was sounding at that moment. Ahead of the playhead is
+    // the previous pass, drawn dimmer.
     {
         const float top = lane.getY() + regionHeaderH + 4.0f;
         const float cy = (top + lane.getBottom() - 4.0f) * 0.5f;
@@ -1308,9 +1441,12 @@ void GlitchTimeline::paintLane (juce::Graphics& g, double playCell)
                 const float v = level (b, true);
                 if (v < 0.002f)
                     continue;
-                const int fx = ownerFx[(size_t) (b / binsPerCell - first)];
+                // Bins are moments; regions are stored straight and sound swung.
+                const double moment = ((double) b + 0.5) / binsPerCell;
+                const int owner = timeline::regionAt (rs, (std::int64_t) std::floor (unswungCell (moment) * T));
+                const int fx = owner >= 0 ? (int) rs[(size_t) owner].effect : 0;
                 auto colour = fx > 0 ? glitch::effectColour (fx).brighter (0.2f) : text.withAlpha (0.65f);
-                if (playCell >= 0.0 && (double) b / binsPerCell > playCell)
+                if (playCell >= 0.0 && moment > playCell)
                     colour = colour.withMultipliedAlpha (0.45f);
                 g.setColour (colour);
                 const float h = juce::jmax (0.8f, v * amp);
@@ -1322,7 +1458,16 @@ void GlitchTimeline::paintLane (juce::Graphics& g, double playCell)
         g.fillRect (lane.getX(), cy - 0.5f, lane.getWidth(), 1.0f);
     }
 
-    // Grid lines over everything: bars strongest, then beats, then 16ths.
+    // Grid lines over everything: bars strongest, then beats, then 16ths, and
+    // the finer snap grid (1/32, triplets) faintest when there's room for it.
+    const int unit = snapSize();
+    if (unit != T && count <= 32)
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.03f));
+        for (auto t = firstTick + unit; t < lastTick; t += unit)
+            if (t % T != 0)
+                g.fillRect (tickX (t) - 0.5f, lane.getY() + regionHeaderH, 1.0f, lane.getHeight() - regionHeaderH);
+    }
     for (int cell = first + 1; cell < last; ++cell)
     {
         const long long at = songIndexOf (cell);
@@ -1330,7 +1475,7 @@ void GlitchTimeline::paintLane (juce::Graphics& g, double playCell)
         if (alpha <= 0.0f)
             continue;
         g.setColour (juce::Colours::white.withAlpha (alpha));
-        g.fillRect (cellX (cell) - 0.5f, lane.getY() + regionHeaderH, at % 16 == 0 ? 1.5f : 1.0f,
+        g.fillRect (cellX (swungCell (cell)) - 0.5f, lane.getY() + regionHeaderH, at % 16 == 0 ? 1.5f : 1.0f,
                     lane.getHeight() - regionHeaderH);
     }
 
@@ -1339,7 +1484,7 @@ void GlitchTimeline::paintLane (juce::Graphics& g, double playCell)
     const int hoverIdx = mouseInside && drag == Drag::none ? regionIndexAt (mousePos, hoverEdge) : -1;
     for (auto i : visible)
     {
-        const auto& r = regions[i];
+        const auto& r = rs[i];
         const auto colour = glitch::effectColour (r.effect);
         const auto body = regionRect (r);
         const bool playing = (int) i == playIdx;
@@ -1391,10 +1536,38 @@ void GlitchTimeline::paintLane (juce::Graphics& g, double playCell)
         }
     }
 
+    // While drawing, moving or resizing: the region's length, in music and
+    // time, and whether it has hit its effect's limit.
+    if (drag == Drag::draw || drag == Drag::move || drag == Drag::resizeStart || drag == Drag::resizeEnd)
+    {
+        if (const int idx = timeline::regionAt (rs, selectedStart); idx >= 0)
+        {
+            const auto& r = rs[(size_t) idx];
+            const auto most = processor.getMaxRegionTicks (r.effect);
+            const bool atLimit = most > 0 && r.length >= most;
+            auto readout = timeline::lengthLabel (r.length, processor.getDisplayBpm());
+            if (atLimit)
+                readout << "  MAX";
+            const auto font = juce::Font (juce::FontOptions (10.0f)).boldened();
+            const float w = juce::GlyphArrangement::getStringWidth (font, readout) + 12.0f;
+            const auto body = regionRect (r);
+            float x = body.getRight() + 4.0f;
+            if (x + w > lane.getRight())
+                x = juce::jmax (lane.getX() + 2.0f, body.getX() - w - 4.0f);
+            const auto tag = juce::Rectangle<float> (x, lane.getY() + regionHeaderH + 4.0f, w, 18.0f);
+            g.setColour (juce::Colour (0xff0b0d10).withAlpha (0.9f));
+            g.fillRoundedRectangle (tag, 4.0f);
+            g.setColour (atLimit ? limitColour : glitch::effectColour (r.effect));
+            g.drawRoundedRectangle (tag, 4.0f, 1.0f);
+            g.setFont (font);
+            g.drawText (readout, tag, juce::Justification::centred);
+        }
+    }
+
     // Past the loop length (or the song end) nothing plays.
     if (contentEnd() < last)
     {
-        const float x = cellX (juce::jmax (first, contentEnd()));
+        const float x = tickX ((double) juce::jmax (first, contentEnd()) * T);
         g.setColour (juce::Colour (0xff0b0d10).withAlpha (0.72f));
         g.fillRect (x, lane.getY(), lane.getRight() - x, lane.getHeight());
         g.setColour (lamp.withAlpha (0.8f));
@@ -1415,16 +1588,18 @@ void GlitchTimeline::paintLane (juce::Graphics& g, double playCell)
                     juce::Justification::centredRight);
     }
 
-    // Hover / drop previews.
+    // Hover / drop previews: the grid cell (or region) an edit would land on.
     if (mouseInside && lane.contains (mousePos))
     {
-        const int cell = cellAt (mousePos.x);
+        const auto unitStart = unitAt (mousePos.x);
+        const auto unitBox = juce::Rectangle<float> (tickX (unitStart), lane.getY(),
+                                                     tickX (unitStart + unit) - tickX (unitStart),
+                                                     lane.getHeight()).reduced (1.0f);
         if (drag == Drag::chip)
         {
-            const int idx = timeline::regionAt (regions, cell);
+            const int idx = timeline::regionAt (rs, (std::int64_t) std::floor (tickAt (mousePos.x)));
             const auto colour = glitch::effectColour (chipDragEffect);
-            const auto target = idx >= 0 ? regionRect (regions[(size_t) idx])
-                                         : juce::Rectangle<float> (cellX (cell), lane.getY(), cellW, lane.getHeight()).reduced (1.0f);
+            const auto target = idx >= 0 ? regionRect (rs[(size_t) idx]) : unitBox;
             g.setColour (colour.withAlpha (0.3f));
             g.fillRoundedRectangle (target, 3.0f);
             g.setColour (colour);
@@ -1433,13 +1608,12 @@ void GlitchTimeline::paintLane (juce::Graphics& g, double playCell)
         else if (drag == Drag::none && hoverIdx < 0)
         {
             const auto colour = glitch::effectColour (brush);
-            const auto box = juce::Rectangle<float> (cellX (cell), lane.getY(), cellW, lane.getHeight()).reduced (1.0f);
             g.setColour (colour.withAlpha (0.08f));
-            g.fillRoundedRectangle (box, 3.0f);
+            g.fillRoundedRectangle (unitBox, 3.0f);
             g.setColour (colour.withAlpha (0.45f));
-            g.drawRoundedRectangle (box, 3.0f, 1.0f);
+            g.drawRoundedRectangle (unitBox, 3.0f, 1.0f);
             g.setFont (juce::Font (juce::FontOptions (14.0f)).boldened());
-            g.drawText ("+", box.withHeight (regionHeaderH), juce::Justification::centred);
+            g.drawText ("+", unitBox.withHeight (regionHeaderH), juce::Justification::centred);
         }
     }
 
@@ -1500,11 +1674,11 @@ void GlitchTimeline::paintOverview (juce::Graphics& g)
     g.setColour (juce::Colour (0xff1a1e24));
     g.fillRoundedRectangle (ov, 3.0f);
 
-    for (const auto& r : regions)
+    for (const auto& r : songRegions)
     {
-        if (r.start >= songBars * 16)
+        if (r.start >= songBars * 16 * T)
             break;
-        const float x0 = xOf (r.start), x1 = juce::jmax (x0 + 1.0f, xOf (r.end()));
+        const float x0 = xOf ((double) r.start / T), x1 = juce::jmax (x0 + 1.0f, xOf ((double) r.end() / T));
         g.setColour (glitch::effectColour (r.effect).withAlpha (0.85f));
         g.fillRect (x0, ov.getY() + 2.0f, x1 - x0, ov.getHeight() - 4.0f);
     }

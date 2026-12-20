@@ -526,76 +526,117 @@ TEST_CASE ("host: 16 pattern banks, midi note 51 selects the last", "[host][patt
 
 #include "PluginEditor.h"
 
-TEST_CASE ("timeline model: regions round-trip through cell values", "[ui][timeline]")
+namespace
 {
-    using namespace timeline;
-    const Cells cells { 3, 0, 7, 10, 10, 0, 10, 1, 0, 0, 0, 0, 5, 10, 10, 10 };
-    const auto rs = regionsFrom (cells, 16);
-    REQUIRE (rs.size() == 4); // the orphan Tie at step 7 continues dry: empty lane
-    REQUIRE ((rs[1].start == 2 && rs[1].length == 3 && rs[1].effect == 7));
-    REQUIRE ((rs[3].start == 12 && rs[3].length == 4 && rs[3].effect == 5));
-    REQUIRE (regionAt (rs, 4) == 1);
-    REQUIRE (regionAt (rs, 6) == -1);
-    REQUIRE (regionAt (rs, 15) == 3);
+constexpr int T16 = glitch::ticksPerSixteenth;
 
-    auto expected = cells;
-    expected[6] = 0;
-    REQUIRE (cellsFrom (rs, cells.size()) == expected);
+timeline::Limits loopLimits (int lengthSixteenths = 16)
+{
+    timeline::Limits l;
+    l.size = OpenGlitchAudioProcessor::loopTickLimit;
+    l.wrapLength = lengthSixteenths * T16;
+    return l;
 }
+
+timeline::Limits songLimits()
+{
+    timeline::Limits l;
+    l.size = OpenGlitchAudioProcessor::songTickLimit;
+    return l;
+}
+} // namespace
 
 TEST_CASE ("timeline model: leading Ties continue the region wrapping from the loop end", "[ui][timeline]")
 {
     using namespace timeline;
     // A span rotated across the loop boundary: steps 15-16 + 1-2 are one tape stop.
-    const Cells cells { 10, 10, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 10 };
-    auto rs = regionsFrom (cells, 16);
+    const auto rs = glitch::regionsFromCells ({ 10, 10, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 10 }, 16);
     REQUIRE (rs.front().continuation);
     REQUIRE (rs.front().effect == 1);
-    REQUIRE (rs.front().length == 2);
-    REQUIRE (cellsFrom (rs, cells.size()) == cells); // written back as Ties, not a retrigger
 
     // Untouched by edits elsewhere...
-    REQUIRE (moved (cells, 16, 4, 6)[0] == tie);
+    REQUIRE (moved (rs, loopLimits(), 4 * T16, 6 * T16).front().continuation);
     // ...but once the wrapping region changes it stands on its own.
-    const auto recol = recoloured (cells, 16, 14, 6);
-    REQUIRE (recol[0] == 1);
-    REQUIRE (recol[1] == tie);
-
-    // The song grid doesn't wrap: leading Ties there are just empty.
-    REQUIRE (regionsFrom (cells, 0).front().start == 4);
+    const auto recol = recoloured (rs, loopLimits(), 14 * T16, 6);
+    REQUIRE_FALSE (recol.front().continuation);
+    REQUIRE (recol.front().effect == 1);
 }
 
 TEST_CASE ("timeline model: inserting overwrites, trims and keeps the tail", "[ui][timeline]")
 {
     using namespace timeline;
-    Cells cells (16, 0);
-    cells = drawn (cells, 16, 7, 0, 7);  // gater over the first half bar
-    REQUIRE (cells[0] == 7);
-    for (int i = 1; i < 8; ++i)
-        REQUIRE (cells[(size_t) i] == tie);
+    Regions rs;
+    rs = drawn (rs, loopLimits(), 7, 0, 8 * T16);          // gater over the first half bar
+    rs = drawn (rs, loopLimits(), 3, 6 * T16, 2 * T16);    // drawn right-to-left inside it
+    REQUIRE (rs.size() == 3);
+    REQUIRE (rs[0] == Region { 0, 2 * T16, 7, false });
+    REQUIRE (rs[1] == Region { 2 * T16, 4 * T16, 3, false });
+    REQUIRE (rs[2] == Region { 6 * T16, 2 * T16, 7, false }); // the gater's tail retriggers after
+}
 
-    cells = drawn (cells, 16, 3, 5, 2);  // drawn right-to-left inside it
-    REQUIRE (cells[0] == 7);
-    REQUIRE (cells[1] == tie);
-    REQUIRE (cells[2] == 3);
-    REQUIRE (cells[5] == tie);
-    REQUIRE (cells[6] == 7);              // the gater's tail retriggers after
-    REQUIRE (cells[7] == tie);
-    REQUIRE (cells[8] == 0);
+TEST_CASE ("timeline model: regions land between 16ths", "[ui][timeline]")
+{
+    using namespace timeline;
+    const int thirtySecond = glitch::snapTicks (glitch::Snap::thirtySecond);
+    const int triplet = glitch::snapTicks (glitch::Snap::sixteenthTriplet);
+    REQUIRE (thirtySecond * 2 == T16);
+    REQUIRE (triplet * 3 == 2 * T16);
+    REQUIRE (snapDown (T16 + 130, thirtySecond) == T16 + 120);
+    REQUIRE (snapNearest (T16 + 50, triplet) == T16 - 80 + triplet); // 320: the third triplet line
+    REQUIRE (snapNearest (T16 + 50, T16) == T16);
+
+    Regions rs;
+    rs = drawn (rs, songLimits(), 6, 5 * thirtySecond, 8 * thirtySecond);
+    REQUIRE (rs.front() == Region { 5 * thirtySecond, 3 * thirtySecond, 6, false });
+    rs = moved (rs, songLimits(), 6 * thirtySecond, 7 * triplet);
+    REQUIRE (rs.front().start == 7 * triplet);
+    REQUIRE (rs.front().length == 3 * thirtySecond);
 }
 
 TEST_CASE ("timeline model: song regions cross bar lines", "[ui][timeline]")
 {
     using namespace timeline;
-    Cells song (64, 0);
-    song = drawn (song, 0, 5, 14, 17); // reverser from bar 1 beat 4.3 into bar 2
-    const auto rs = regionsFrom (song, 0);
-    REQUIRE (rs.size() == 1);
-    REQUIRE ((rs[0].start == 14 && rs[0].length == 4));
-    song = moved (song, 0, 15, 40);    // grab it anywhere, drop it in bar 3
-    REQUIRE (song[14] == 0);
-    REQUIRE (song[40] == 5);
-    REQUIRE (song[43] == tie);
+    Regions song;
+    song = drawn (song, songLimits(), 5, 14 * T16, 18 * T16); // reverser from bar 1 beat 4.3 into bar 2
+    REQUIRE (song.size() == 1);
+    REQUIRE (song[0] == Region { 14 * T16, 4 * T16, 5, false });
+    song = moved (song, songLimits(), 15 * T16, 40 * T16);     // grab it anywhere, drop it in bar 3
+    REQUIRE (song[0] == Region { 40 * T16, 4 * T16, 5, false });
+}
+
+TEST_CASE ("timeline model: an effect's longest region stops the edit", "[ui][timeline]")
+{
+    using namespace timeline;
+    auto limits = songLimits();
+    limits.maxLength[5] = 6 * T16; // the reverser may run 6 16ths
+
+    // Drawn too long: stops at the limit.
+    auto rs = drawn ({}, limits, 5, 0, 10 * T16);
+    REQUIRE (rs.front().length == 6 * T16);
+
+    // Its end dragged out: stops at the limit.
+    rs = resized (rs, limits, 0, 0, 9 * T16);
+    REQUIRE (rs.front().end() == 6 * T16);
+
+    // Its start dragged back: the start stops, the end stays.
+    rs = drawn ({}, limits, 5, 8 * T16, 12 * T16);
+    rs = resized (rs, limits, 8 * T16, 0, 12 * T16);
+    REQUIRE (rs.front() == Region { 6 * T16, 6 * T16, 5, false });
+
+    // A long gater recoloured to the reverser is cut to the reverser's limit.
+    rs = recoloured (drawn ({}, limits, 7, 0, 16 * T16), limits, 0, 5);
+    REQUIRE (rs.front().length == 6 * T16);
+}
+
+TEST_CASE ("timeline model: lengths read as music and time", "[ui][timeline]")
+{
+    using timeline::lengthLabel;
+    const auto dot = juce::String::fromUTF8 (" \xc2\xb7 ");
+    REQUIRE (lengthLabel (3 * T16, 120.0) == "3/16" + dot + "375 ms");
+    REQUIRE (lengthLabel (T16 / 2, 120.0) == "1/32" + dot + "63 ms");
+    REQUIRE (lengthLabel (2 * T16 / 3, 120.0) == "1/24" + dot + "83 ms");
+    REQUIRE (lengthLabel (4 * T16, 120.0) == "1/4" + dot + "500 ms");
+    REQUIRE (lengthLabel (20 * T16, 120.0) == "1 bar + 1/4" + dot + "2.50 s");
 }
 
 TEST_CASE ("timeline gestures edit the loop pattern", "[host][ui][timeline]")
@@ -607,45 +648,45 @@ TEST_CASE ("timeline gestures edit the loop pattern", "[host][ui][timeline]")
     view.refresh();
 
     // Drop a chip on an empty 16th: a one-step region.
-    view.dropEffect (3, 4);
+    view.dropEffect (3, 4 * T16 + 100);
     REQUIRE (step (5) == 3);
     REQUIRE (step (6) == 0);
 
     // Stretch it to a beat from its right edge.
-    view.resizeRegion (4, 4, 8);
+    view.resizeRegion (4 * T16, 4 * T16, 8 * T16);
     REQUIRE (step (5) == 3);
     for (int i = 6; i <= 8; ++i)
         REQUIRE (step (i) == 10);
     REQUIRE (step (9) == 0);
 
     // Dropping onto an existing region recolours it, keeping its span.
-    view.dropEffect (6, 6);
+    view.dropEffect (6, 6 * T16);
     REQUIRE (step (5) == 6);
     REQUIRE (step (8) == 10);
 
     // Move it to the downbeat: the old spot is cleared.
-    view.moveRegion (4, 0);
+    view.moveRegion (4 * T16, 0);
     REQUIRE (step (1) == 6);
     REQUIRE (step (4) == 10);
     REQUIRE (step (5) == 0);
 
     // Moves clamp at the end of the bar.
-    view.moveRegion (0, 15);
+    view.moveRegion (0, 15 * T16);
     REQUIRE (step (13) == 6);
     REQUIRE (step (16) == 10);
 
     // Pull the left edge in.
-    view.resizeRegion (12, 14, 16);
+    view.resizeRegion (12 * T16, 14 * T16, 16 * T16);
     REQUIRE (step (13) == 0);
     REQUIRE (step (15) == 6);
     REQUIRE (step (16) == 10);
 
     // Draw across a region: it is overwritten.
-    view.drawRegion (2, 13, 15);
+    view.drawRegion (2, 13 * T16, 16 * T16);
     REQUIRE (step (14) == 2);
     REQUIRE (step (16) == 10);
 
-    view.removeRegion (15);
+    view.removeRegion (15 * T16);
     for (int i = 1; i <= 16; ++i)
         REQUIRE (step (i) == 0);
 }
@@ -658,8 +699,8 @@ TEST_CASE ("timeline gestures in Song mode write the song grid", "[host][ui][tim
     REQUIRE (view.isSongMode());
 
     // Bar 2, beat 3: a crusher dropped there and stretched across the bar line.
-    view.dropEffect (6, 16 + 8);
-    view.resizeRegion (24, 24, 36);
+    view.dropEffect (6, (16 + 8) * T16);
+    view.resizeRegion (24 * T16, 24 * T16, 36 * T16);
     REQUIRE (h.proc.getSongCell (24) == 6);
     for (int c = 25; c < 36; ++c)
         REQUIRE (h.proc.getSongCell (c) == 10);
@@ -669,9 +710,35 @@ TEST_CASE ("timeline gestures in Song mode write the song grid", "[host][ui][tim
     // The loop pattern is a separate thing and stays as it was.
     REQUIRE (h.step (10) == 6); // the demo pattern
 
-    view.removeRegion (30);
+    view.removeRegion (30 * T16);
     for (int c = 0; c < 64; ++c)
         REQUIRE (h.proc.getSongCell (c) == 0);
+}
+
+TEST_CASE ("timeline gestures snap to the chosen grid and stop at effect limits", "[host][ui][timeline]")
+{
+    Harness h;
+    GlitchTimeline view (h.proc);
+    h.setParam ("seq_mode", 1.0f);
+
+    // 1/32: a chip dropped mid-16th lands on the 32nd it hits.
+    view.setSnap (glitch::Snap::thirtySecond);
+    REQUIRE (h.proc.getTimelineSnap() == glitch::Snap::thirtySecond);
+    view.dropEffect (6, 3 * T16 + 150);
+    REQUIRE (h.proc.getSongRegions().front() == glitch::Region { 3 * T16 + 120, 120, 6, false });
+
+    // Triplets: drawn across three triplet 16ths, two 16ths long.
+    view.setSnap (glitch::Snap::sixteenthTriplet);
+    view.drawRegion (7, 8 * T16, 8 * T16 + 3 * 160);
+    REQUIRE (h.proc.getSongRegions().back() == glitch::Region { 8 * T16, 2 * T16, 7, false });
+
+    // The reverser can't be stretched past what it can play back (at 120 BPM
+    // 4.95 s = 39.6 16ths).
+    const auto most = h.proc.getMaxRegionTicks (5);
+    REQUIRE (most == (std::int32_t) (4950.0 / 125.0 * T16));
+    view.drawRegion (5, 64 * T16, 65 * T16);
+    view.resizeRegion (64 * T16, 64 * T16, 200 * T16);
+    REQUIRE (h.proc.getSongRegions().back().length == most);
 }
 
 TEST_CASE ("song mode: a placed effect plays in its own bar only", "[host][song]")
@@ -1097,89 +1164,6 @@ TEST_CASE ("regions: swing moves positions between 16ths in proportion", "[host]
     const int expected = (int) std::lround ((glitch::swungPosition (1.5, 0.5) - 1.5) * framesPer16th);
     REQUIRE (expected == framesPer16th / 4);
     REQUIRE (std::abs ((swung.firstDiff - straight.firstDiff) - expected) <= 16);
-}
-
-TEST_CASE ("state: sessions saved before regions load into regions", "[host][state][regions]")
-{
-    // A session in the old form: the playing pattern (bank 2) in step
-    // parameters, banks as step strings, the song as per-bar cell lists.
-    juce::ValueTree old ("OpenGlitch");
-    auto param = [&] (const juce::String& id, float v)
-    {
-        juce::ValueTree p ("PARAM");
-        p.setProperty ("id", id, nullptr);
-        p.setProperty ("value", v, nullptr);
-        old.appendChild (p, nullptr);
-    };
-    const std::vector<int> playing { 10, 10, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 10 };
-    for (int i = 0; i < 64; ++i)
-        param ("step_" + juce::String (i + 1), i < 16 ? (float) playing[(size_t) i] : 0.0f);
-    param ("pattern_select", 1.0f);
-    param ("seq_length", 16.0f);
-    param ("seq_mode", 0.0f);
-
-    juce::ValueTree patterns ("PATTERNS");
-    auto bank = [&] (int index, const char* steps, int length)
-    {
-        juce::ValueTree p ("PATTERN");
-        p.setProperty ("index", index, nullptr);
-        p.setProperty ("steps", steps, nullptr);
-        p.setProperty ("length", length, nullptr);
-        patterns.appendChild (p, nullptr);
-    };
-    bank (0, "7,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0", 16);
-    bank (1, "0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0", 16); // stale: the step parameters win
-    bank (2, "1,10,10,10,0,0,0,0,0,0,0,0,0,0,0,0", 8);
-    old.appendChild (patterns, nullptr);
-
-    juce::ValueTree song ("SONG");
-    song.setProperty ("bars", 40, nullptr);
-    song.setProperty ("b3", "0,0,6,10,10,0,0,0,0,0,0,0,0,0,9,10", nullptr);
-    song.setProperty ("b4", "10,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0", nullptr);
-    old.appendChild (song, nullptr);
-
-    juce::MemoryBlock blob;
-    juce::AudioProcessor::copyXmlToBinary (*old.createXml(), blob);
-
-    Harness h;
-    h.proc.setStateInformation (blob.getData(), (int) blob.getSize());
-    pumpMessages();
-    REQUIRE (h.proc.getActivePattern() == 1);
-    auto cells = h.proc.getLoopCells();
-    REQUIRE (std::vector<int> (cells.begin(), cells.begin() + 16) == playing);
-
-    // The song, including the region crossing from bar 4 into bar 5.
-    REQUIRE (h.proc.getSongBars() == 40);
-    REQUIRE (h.proc.getSongCell (3 * 16 + 2) == 6);
-    REQUIRE (h.proc.getSongCell (3 * 16 + 4) == 10);
-    REQUIRE (h.proc.getSongCell (3 * 16 + 14) == 9);
-    REQUIRE (h.proc.getSongCell (4 * 16 + 1) == 10);
-    REQUIRE (h.proc.getSongCell (4 * 16 + 2) == 0);
-    REQUIRE (h.proc.getSongRegions().size() == 2);
-
-    // The other banks, with their own lengths.
-    h.setParam ("pattern_select", 2.0f);
-    pumpMessages();
-    cells = h.proc.getLoopCells();
-    REQUIRE (cells[0] == 1);
-    REQUIRE (cells[3] == 10);
-    REQUIRE (cells[4] == 0);
-    REQUIRE ((int) std::lround (h.proc.apvts.getRawParameterValue ("seq_length")->load()) == 8);
-    h.setParam ("pattern_select", 0.0f);
-    pumpMessages();
-    REQUIRE (h.proc.getLoopCells()[0] == 7);
-
-    // Saving again writes the new form only.
-    juce::MemoryBlock again;
-    h.proc.getStateInformation (again);
-    auto xml = juce::AudioProcessor::getXmlFromBinary (again.getData(), (int) again.getSize());
-    REQUIRE (xml != nullptr);
-    for (auto* child : xml->getChildIterator())
-    {
-        REQUIRE_FALSE (child->getStringAttribute ("id").startsWith ("step_"));
-        if (child->hasTagName ("SONG"))
-            REQUIRE (child->hasAttribute ("regions"));
-    }
 }
 
 TEST_CASE ("state: regions off the grid survive a save/load round-trip", "[host][state][regions]")
