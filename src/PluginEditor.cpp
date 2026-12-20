@@ -1290,7 +1290,7 @@ void GlitchTimeline::paintPalette (juce::Graphics& g)
         g.setColour (colour.withAlpha (selected ? 1.0f : 0.65f));
         g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
         g.setColour (selected ? cellStroke : text.interpolatedWith (colour, 0.45f));
-        g.setFont (juce::Font (juce::FontOptions (10.0f)).boldened());
+        g.setFont (juce::Font (juce::FontOptions (11.5f)).boldened());
         g.drawFittedText (juce::String (glitch::effectName (fx)).toUpperCase(),
                           r.reduced (3.0f, 0.0f).toNearestInt(), juce::Justification::centred, 1, 0.8f);
     }
@@ -1306,7 +1306,7 @@ void GlitchTimeline::paintPalette (juce::Graphics& g)
         g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
         auto inner = r.reduced (6.0f, 0.0f);
         auto top = inner.removeFromTop (inner.getHeight() * 0.45f).translated (0.0f, 2.0f);
-        g.setFont (juce::Font (juce::FontOptions (8.5f)).boldened());
+        g.setFont (juce::Font (juce::FontOptions (10.0f)).boldened());
         g.setColour (textDim);
         g.drawText (caption, top, juce::Justification::centredLeft);
         if (tag != nullptr) // e.g. DAW: where the value comes from
@@ -1314,7 +1314,7 @@ void GlitchTimeline::paintPalette (juce::Graphics& g)
             g.setColour (lcd.withAlpha (0.8f));
             g.drawText (tag, top, juce::Justification::centredRight);
         }
-        g.setFont (juce::Font (juce::FontOptions (10.5f)).boldened());
+        g.setFont (juce::Font (juce::FontOptions (12.0f)).boldened());
         g.setColour (text);
         g.drawText (value, inner.translated (0.0f, -1.0f), juce::Justification::centredLeft);
         juce::Path caret;
@@ -1334,7 +1334,7 @@ void GlitchTimeline::paintPalette (juce::Graphics& g)
     g.drawRoundedRectangle (box, 4.0f, 1.0f);
 
     auto inner = box.reduced (8.0f, 0.0f);
-    g.setFont (juce::Font (juce::FontOptions (9.5f)).boldened());
+    g.setFont (juce::Font (juce::FontOptions (11.0f)).boldened());
     g.setColour (lcd.withAlpha (0.6f));
     g.drawText ("NOW", inner.removeFromLeft (30.0f), juce::Justification::centredLeft);
 
@@ -1346,7 +1346,7 @@ void GlitchTimeline::paintPalette (juce::Graphics& g)
     }
     if (isPastSongLimit())
     {
-        g.setFont (juce::Font (juce::FontOptions (10.0f)).boldened());
+        g.setFont (juce::Font (juce::FontOptions (11.5f)).boldened());
         g.setColour (limitColour);
         g.drawText ("PAST LIMIT", inner, juce::Justification::centredLeft);
     }
@@ -1356,12 +1356,12 @@ void GlitchTimeline::paintPalette (juce::Graphics& g)
         const auto& rs = currentRegions();
         const int idx = timeline::regionAt (rs, (std::int64_t) std::floor (unswungCell (here) * T));
         const int fx = idx >= 0 ? (int) rs[(size_t) idx].effect : 0;
-        g.setFont (juce::Font (juce::FontOptions (11.0f)).boldened());
+        g.setFont (juce::Font (juce::FontOptions (12.5f)).boldened());
         g.setColour (fx > 0 ? glitch::effectColour (fx) : text.withAlpha (0.7f));
         g.drawText (juce::String (glitch::effectName (fx)).toUpperCase(), inner, juce::Justification::centredLeft);
     }
     g.setColour (lcd);
-    g.setFont (juce::Font (juce::FontOptions (10.0f)));
+    g.setFont (juce::Font (juce::FontOptions (11.5f)));
     g.drawText (positionLabel ((long long) std::floor (songPos), true), inner, juce::Justification::centredRight);
 }
 
@@ -1398,7 +1398,7 @@ void GlitchTimeline::paintRuler (juce::Graphics& g, double playCell)
 
         if (beat && i < count && (bar || beatW >= 22.0f)) // crowded beats go unlabelled
         {
-            const auto font = juce::Font (juce::FontOptions (bar ? 10.5f : 9.5f)).withStyle (
+            const auto font = juce::Font (juce::FontOptions (bar ? 12.0f : 11.0f)).withStyle (
                 bar ? juce::Font::bold : juce::Font::plain);
             const auto label = positionLabel (at, false);
             g.setFont (font);
@@ -1413,7 +1413,7 @@ void GlitchTimeline::paintRuler (juce::Graphics& g, double playCell)
             {
                 const float used = juce::GlyphArrangement::getStringWidth (font, label) + 6.0f;
                 const auto time = timeLabel (at);
-                const auto small = juce::Font (juce::FontOptions (9.0f));
+                const auto small = juce::Font (juce::FontOptions (10.5f));
                 if (juce::GlyphArrangement::getStringWidth (small, time) + used < area.getWidth())
                 {
                     g.setFont (small);
@@ -1587,7 +1587,7 @@ void GlitchTimeline::paintLane (juce::Graphics& g, double playCell)
 
         // Name in the visible part of the header: full if it fits, else short.
         auto label = juce::String (glitch::effectName (r.effect)).toUpperCase();
-        const auto font = juce::Font (juce::FontOptions (10.0f)).boldened();
+        const auto font = juce::Font (juce::FontOptions (11.5f)).boldened();
         auto textArea = header.getIntersection (lane).reduced (5.0f, 0.0f);
         if (r.continuation)
         {
@@ -1629,7 +1629,7 @@ void GlitchTimeline::paintLane (juce::Graphics& g, double playCell)
             auto readout = timeline::lengthLabel (r.length, processor.getDisplayBpm(), barLen);
             if (atLimit)
                 readout << "  MAX";
-            const auto font = juce::Font (juce::FontOptions (10.0f)).boldened();
+            const auto font = juce::Font (juce::FontOptions (11.5f)).boldened();
             const float w = juce::GlyphArrangement::getStringWidth (font, readout) + 12.0f;
             const auto body = regionRect (r);
             float x = body.getRight() + 4.0f;
@@ -1653,7 +1653,7 @@ void GlitchTimeline::paintLane (juce::Graphics& g, double playCell)
         g.fillRect (x, lane.getY(), lane.getRight() - x, lane.getHeight());
         g.setColour (lamp.withAlpha (0.8f));
         g.fillRect (x - 1.0f, lane.getY(), 2.0f, lane.getHeight());
-        g.setFont (juce::Font (juce::FontOptions (9.5f)).boldened());
+        g.setFont (juce::Font (juce::FontOptions (11.0f)).boldened());
         g.drawText (songMode ? "END" : "LOOP", juce::Rectangle<float> (x + 4.0f, lane.getY() + 2.0f, 40.0f, 14.0f),
                     juce::Justification::centredLeft);
     }
@@ -1664,7 +1664,7 @@ void GlitchTimeline::paintLane (juce::Graphics& g, double playCell)
         const float x = cellX (contentEnd());
         g.setColour (limitColour);
         g.fillRect (x - 2.0f, lane.getY(), 2.0f, lane.getHeight());
-        g.setFont (juce::Font (juce::FontOptions (9.5f)).boldened());
+        g.setFont (juce::Font (juce::FontOptions (11.0f)).boldened());
         g.drawText ("SONG LIMIT", juce::Rectangle<float> (x - 84.0f, lane.getY() + 2.0f, 78.0f, 14.0f),
                     juce::Justification::centredRight);
     }
@@ -1717,13 +1717,13 @@ void GlitchTimeline::paintLane (juce::Graphics& g, double playCell)
         g.fillRoundedRectangle (banner, 6.0f);
         g.setColour (limitColour);
         g.drawRoundedRectangle (banner, 6.0f, 1.5f);
-        g.setFont (juce::Font (juce::FontOptions (11.0f)).boldened());
+        g.setFont (juce::Font (juce::FontOptions (12.5f)).boldened());
         g.drawText (msg, banner, juce::Justification::centred);
     }
     else if (visible.empty() && drag == Drag::none)
     {
         g.setColour (textDim.withAlpha (0.8f));
-        g.setFont (juce::Font (juce::FontOptions (12.0f)));
+        g.setFont (juce::Font (juce::FontOptions (13.5f)));
         g.drawText (songMode ? "Nothing here yet: these bars play dry. Drag an effect in, or click-drag to draw one"
                              : "Drag an effect from above onto the timeline, or click-drag here to draw one",
                     lane.withTrimmedTop (regionHeaderH).withHeight (22.0f), juce::Justification::centred);
@@ -1737,7 +1737,7 @@ void GlitchTimeline::paintLane (juce::Graphics& g, double playCell)
         g.setColour (colour.withAlpha (0.9f));
         g.fillRoundedRectangle (r, 4.0f);
         g.setColour (cellStroke);
-        g.setFont (juce::Font (juce::FontOptions (10.0f)).boldened());
+        g.setFont (juce::Font (juce::FontOptions (11.5f)).boldened());
         g.drawText (shortEffectName (chipDragEffect), r, juce::Justification::centred);
     }
 
@@ -2029,7 +2029,7 @@ void SequencerBar::paint (juce::Graphics& g)
         g.setColour (on ? colour.brighter (0.5f) : cellStroke);
         g.drawRoundedRectangle (r, 4.0f, 1.0f);
         g.setColour (on ? bg : textDim);
-        g.setFont (juce::Font (juce::FontOptions (10.0f)).boldened());
+        g.setFont (juce::Font (juce::FontOptions (11.5f)).boldened());
         g.drawText (label, r, juce::Justification::centred);
     };
 
@@ -2037,7 +2037,7 @@ void SequencerBar::paint (juce::Graphics& g)
     pill (modeBounds (1), "SONG", songMode, lcd);
 
     g.setColour (textDim);
-    g.setFont (juce::Font (juce::FontOptions (10.5f)).boldened());
+    g.setFont (juce::Font (juce::FontOptions (12.0f)).boldened());
     g.drawText ("SWING", swingX, 0, 40, getHeight(), juce::Justification::centredLeft);
 
     if (songMode)
@@ -2060,7 +2060,7 @@ void SequencerBar::paint (juce::Graphics& g)
             g.fillPath (tri);
         }
         g.setColour (textDim);
-        g.setFont (juce::Font (juce::FontOptions (10.5f)).boldened());
+        g.setFont (juce::Font (juce::FontOptions (12.0f)).boldened());
         g.drawText ("ZOOM", zoomX, 0, 38, getHeight(), juce::Justification::centredLeft);
         g.drawText ("BARS", barsX, 0, 34, getHeight(), juce::Justification::centredLeft);
         for (int i = 0; i < 3; ++i)
@@ -2084,7 +2084,7 @@ void SequencerBar::paint (juce::Graphics& g)
         g.setColour (isActive ? accent.brighter (0.5f) : cellStroke);
         g.drawRoundedRectangle (r, 4.0f, 1.0f);
         g.setColour (isActive ? bg : textDim);
-        g.setFont (juce::Font (juce::FontOptions (9.5f)).boldened());
+        g.setFont (juce::Font (juce::FontOptions (11.0f)).boldened());
         g.drawText (juce::String (slot + 1), r, juce::Justification::centred);
     }
 }
@@ -2143,7 +2143,7 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
                                "Free uses the FREQUENCY knob.");
         addChildComponent (modSyncBox);
         modSyncLabel.setText ("SYNC", juce::dontSendNotification);
-        modSyncLabel.setFont (juce::Font (juce::FontOptions (12.0f)).boldened());
+        modSyncLabel.setFont (juce::Font (juce::FontOptions (13.5f)).boldened());
         modSyncLabel.setColour (juce::Label::textColourId, glitch::palette::textDim);
         modSyncLabel.setJustificationType (juce::Justification::centred);
         addChildComponent (modSyncLabel);
@@ -2152,7 +2152,7 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     }
 
     outCaption.setText ("OUTPUT", juce::dontSendNotification);
-    outCaption.setFont (juce::Font (juce::FontOptions (12.0f)).boldened());
+    outCaption.setFont (juce::Font (juce::FontOptions (13.5f)).boldened());
     outCaption.setColour (juce::Label::textColourId, glitch::palette::textDim);
     addAndMakeVisible (outCaption);
     if (auto* modeParam = dynamic_cast<juce::AudioParameterChoice*> (
@@ -2162,7 +2162,7 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
                            "firing effect's settings on every trigger.");
     addAndMakeVisible (outModeBox);
     sweepLabel.setText ("SWEEP", juce::dontSendNotification);
-    sweepLabel.setFont (juce::Font (juce::FontOptions (11.0f)).boldened());
+    sweepLabel.setFont (juce::Font (juce::FontOptions (12.5f)).boldened());
     sweepLabel.setColour (juce::Label::textColourId, glitch::palette::textDim);
     sweepLabel.setJustificationType (juce::Justification::centredLeft);
     addAndMakeVisible (sweepLabel);
@@ -2188,7 +2188,7 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
         outKnobs[k].slider.setTooltip (outTips[k]);
         addAndMakeVisible (outKnobs[k].slider);
         outKnobs[k].label.setText (outNames[k], juce::dontSendNotification);
-        outKnobs[k].label.setFont (juce::Font (juce::FontOptions (11.0f)).boldened());
+        outKnobs[k].label.setFont (juce::Font (juce::FontOptions (12.5f)).boldened());
         outKnobs[k].label.setColour (juce::Label::textColourId, glitch::palette::textDim);
         outKnobs[k].label.setJustificationType (juce::Justification::centred);
         addAndMakeVisible (outKnobs[k].label);
@@ -2208,7 +2208,7 @@ EffectPanel::Knob* EffectPanel::addKnob (juce::AudioProcessorValueTreeState& sta
     addChildComponent (knob->slider);
 
     knob->nameLabel.setText (name, juce::dontSendNotification);
-    knob->nameLabel.setFont (juce::Font (juce::FontOptions (12.0f)).boldened());
+    knob->nameLabel.setFont (juce::Font (juce::FontOptions (13.5f)).boldened());
     knob->nameLabel.setColour (juce::Label::textColourId, glitch::palette::textDim);
     knob->nameLabel.setJustificationType (juce::Justification::centred);
     addChildComponent (knob->nameLabel);
@@ -2268,7 +2268,7 @@ void EffectPanel::setEffect (int effectIndex)
 void EffectPanel::resized()
 {
     title.setBounds (56, 8, 220, 24);
-    blurb.setFont (juce::Font (juce::FontOptions (12.0f)));
+    blurb.setFont (juce::Font (juce::FontOptions (13.5f)));
     blurb.setBounds (14, 30, getWidth() - 28, 30);
 
     int x = 10;
@@ -2372,7 +2372,7 @@ LfoPanel::LfoPanel (OpenGlitchAudioProcessor& proc)
     }
 
     seedLabel.setText ("SEED", juce::dontSendNotification);
-    seedLabel.setFont (juce::Font (juce::FontOptions (10.5f)).boldened());
+    seedLabel.setFont (juce::Font (juce::FontOptions (12.0f)).boldened());
     seedLabel.setColour (juce::Label::textColourId, glitch::palette::textDim);
     addAndMakeVisible (seedLabel);
     seedSlider.setSliderStyle (juce::Slider::IncDecButtons);
@@ -2558,7 +2558,7 @@ void LfoPanel::drawScope (juce::Graphics& g, juce::Rectangle<float> r) const
                                                "DLY FB", "DRIVE", "FILTER", "DUTY", "G.RATE",
                                                "MOD", "PITCH", "R.RATE", "STRETCH", "TAPE",
                                                "L1 RATE", "L1 DEPTH" };
-    g.setFont (juce::Font (juce::FontOptions (9.5f)).boldened());
+    g.setFont (juce::Font (juce::FontOptions (11.0f)).boldened());
     g.setColour (magenta.withAlpha (0.75f));
     g.drawText (juce::String ("1 > ") + targetNames[juce::jlimit (0, 16, c[0].target)],
                 (int) r.getX() + 6, (int) r.getY() + 3, 84, 11, juce::Justification::centredLeft);
@@ -2586,7 +2586,7 @@ void LfoPanel::paint (juce::Graphics& g)
     g.drawText (juce::String::fromUTF8 ("LFO 2 \xe2\x80\x94 can drive LFO 1"),
                 16 + colW, 6, colW + 60, 18, juce::Justification::centredLeft);
 
-    g.setFont (juce::Font (juce::FontOptions (10.5f)).boldened());
+    g.setFont (juce::Font (juce::FontOptions (12.0f)).boldened());
     g.setColour (glitch::palette::textDim);
     g.drawText ("TPL", getWidth() - 8 - 4 * 34 - 30, getHeight() - 28, 26, 22,
                 juce::Justification::centredRight);
@@ -2624,7 +2624,7 @@ MasterPanel::MasterPanel (juce::AudioProcessorValueTreeState& state)
     mixAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
         state, "master_mix", mixSlider);
     mixLabel.setText ("MIX", juce::dontSendNotification);
-    mixLabel.setFont (juce::Font (juce::FontOptions (11.5f)).boldened());
+    mixLabel.setFont (juce::Font (juce::FontOptions (13.0f)).boldened());
     mixLabel.setColour (juce::Label::textColourId,
                         glitch::palette::textDim.interpolatedWith (glitch::palette::lcd, 0.45f));
     addAndMakeVisible (mixLabel);
@@ -2637,7 +2637,7 @@ MasterPanel::MasterPanel (juce::AudioProcessorValueTreeState& state)
     volAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
         state, "master_volume", volSlider);
     volLabel.setText ("VOL", juce::dontSendNotification);
-    volLabel.setFont (juce::Font (juce::FontOptions (11.5f)).boldened());
+    volLabel.setFont (juce::Font (juce::FontOptions (13.0f)).boldened());
     volLabel.setColour (juce::Label::textColourId, glitch::palette::textDim);
     addAndMakeVisible (volLabel);
 
@@ -2656,7 +2656,7 @@ MasterPanel::MasterPanel (juce::AudioProcessorValueTreeState& state)
     sweepAmtAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
         state, "master_sweep_amt", sweepAmtSlider);
     sweepRowLabel.setText ("SWP", juce::dontSendNotification);
-    sweepRowLabel.setFont (juce::Font (juce::FontOptions (11.5f)).boldened());
+    sweepRowLabel.setFont (juce::Font (juce::FontOptions (13.0f)).boldened());
     sweepRowLabel.setColour (juce::Label::textColourId, glitch::palette::textDim);
     addAndMakeVisible (sweepRowLabel);
 
@@ -2688,7 +2688,7 @@ void MasterPanel::addFader (juce::AudioProcessorValueTreeState& state, const cha
     addAndMakeVisible (fader->slider);
 
     fader->nameLabel.setText (name, juce::dontSendNotification);
-    fader->nameLabel.setFont (juce::Font (juce::FontOptions (11.5f)).boldened());
+    fader->nameLabel.setFont (juce::Font (juce::FontOptions (13.0f)).boldened());
     fader->nameLabel.setColour (juce::Label::textColourId,
                                 glitch::palette::textDim.interpolatedWith (colour, 0.45f));
     fader->nameLabel.setJustificationType (juce::Justification::centred);
@@ -2742,7 +2742,7 @@ void MasterPanel::paint (juce::Graphics& g)
     g.setColour (cellStroke);
     g.drawRoundedRectangle (bounds.reduced (0.5f), 6.0f, 1.0f);
     g.setColour (textDim);
-    g.setFont (juce::Font (juce::FontOptions (12.0f)).boldened());
+    g.setFont (juce::Font (juce::FontOptions (13.5f)).boldened());
     g.drawText ("MASTER", getLocalBounds().removeFromTop (24), juce::Justification::centred);
 }
 
@@ -2780,7 +2780,7 @@ void AboutOverlay::paint (juce::Graphics& g)
     g.drawText ("GLITCH", x, y, glitchW + 4, 28, juce::Justification::centredLeft);
     g.setColour (text);
     g.drawText ("GYE", x + glitchW, y, 200, 28, juce::Justification::centredLeft);
-    g.setFont (juce::Font (juce::FontOptions (12.0f)));
+    g.setFont (juce::Font (juce::FontOptions (13.5f)));
     g.setColour (textDim);
     g.drawText (juce::String ("v") + OPENGLITCH_VERSION
                     + juce::String::fromUTF8 ("  \xc2\xb7  build ") + __DATE__ + " " + __TIME__,
@@ -2796,7 +2796,7 @@ void AboutOverlay::paint (juce::Graphics& g)
     };
     auto caption = [&] (const char* s)
     {
-        g.setFont (juce::Font (juce::FontOptions (11.0f)).boldened());
+        g.setFont (juce::Font (juce::FontOptions (12.5f)).boldened());
         g.setColour (glitch::effectColour (3).withAlpha (0.85f));
         g.drawText (s, x, y, w, 13, juce::Justification::centredLeft);
         y += 17;
@@ -2805,19 +2805,19 @@ void AboutOverlay::paint (juce::Graphics& g)
     para (juce::String::fromUTF8 ("An independent, GPL-licensed recreation of dblue Glitch 1.3 "
                                   "\xe2\x80\x94 the discontinued freeware by Kieran Foster. Not "
                                   "affiliated with or endorsed by illformed."),
-          2, 12.5f, text);
+          2, 13.5f, text);
 
     caption ("CREDITS");
     para ("Original concept and design: Kieran Foster (illformed)\n"
           "DSP graph: Pure Data, compiled by hvcc (the Wasted Audio fork)\n"
           "Plugin wrapper and GUI: JUCE 8\n"
           "Fonts: Rubik Glitch, Space Mono (Google Fonts, OFL)",
-          4, 12.0f, textDim);
+          4, 13.0f, textDim);
 
     caption ("LICENSE");
     para ("GNU General Public License v3. Free software with ABSOLUTELY NO WARRANTY;\n"
           "you may redistribute and modify it under the GPL's terms.",
-          2, 12.0f, textDim);
+          2, 13.0f, textDim);
 
     caption ("HIDDEN MOVES");
     para ("SONG mode: every bar its own glitches; LOOP repeats up to 64 16ths\n"
@@ -2825,9 +2825,9 @@ void AboutOverlay::paint (juce::Graphics& g)
           "Shift-click a pattern slot to copy the current pattern into it\n"
           "Right-click a region to change its effect, or empty lane to add one\n"
           "MIDI notes 36-51 switch patterns; SEED makes DICE reproducible",
-          5, 12.0f, textDim);
+          5, 13.0f, textDim);
 
-    g.setFont (juce::Font (juce::FontOptions (10.5f)));
+    g.setFont (juce::Font (juce::FontOptions (12.0f)));
     g.setColour (textDim.withAlpha (0.7f));
     g.drawText ("click anywhere to close", (int) card.getX(), (int) card.getBottom() - 24,
                 (int) card.getWidth(), 14, juce::Justification::centred);
@@ -2894,7 +2894,7 @@ EditorContent::EditorContent (OpenGlitchAudioProcessor& p)
     addAndMakeVisible (shiftRightButton);
 
     statusLabel.setFont (juce::Font (juce::FontOptions (
-        juce::Font::getDefaultMonospacedFontName(), 11.0f, juce::Font::plain)));
+        juce::Font::getDefaultMonospacedFontName(), 12.5f, juce::Font::plain)));
     statusLabel.setColour (juce::Label::textColourId, glitch::palette::textDim);
     statusLabel.setTooltip ("Clock source | ticks delivered to the engine | "
                             "how much the engine is changing the audio.");
@@ -2919,7 +2919,7 @@ EditorContent::EditorContent (OpenGlitchAudioProcessor& p)
         };
         addAndMakeVisible (loopPlayButton);
 
-        loopNameLabel.setFont (juce::Font (juce::FontOptions (11.0f)));
+        loopNameLabel.setFont (juce::Font (juce::FontOptions (12.5f)));
         loopNameLabel.setJustificationType (juce::Justification::centredLeft);
         addAndMakeVisible (loopNameLabel);
         refreshLoopStrip();
@@ -3091,10 +3091,9 @@ void EditorContent::paint (juce::Graphics& g)
     g.drawText ("GYE", 20 + glitchWidth, 12, 200, 30, juce::Justification::centredLeft);
 
     g.setColour (textDim);
-    g.setFont (juce::Font (juce::FontOptions (12.0f)));
+    g.setFont (juce::Font (juce::FontOptions (13.5f)));
     g.drawText (juce::String ("v") + OPENGLITCH_VERSION
-                    + juce::String::fromUTF8 ("  \xc2\xb7  dblue Glitch 1.3 tribute  \xc2\xb7  "
-                                              "Pd \xe2\x86\x92 hvcc \xe2\x86\x92 JUCE")
+                    + juce::String::fromUTF8 ("  \xc2\xb7  dblue Glitch 1.3 tribute")
                     + "  |  build " + __DATE__ + " "
                     + juce::String (__TIME__).dropLastCharacters (3),
                 22, 40, 446, 16, juce::Justification::centredLeft);
