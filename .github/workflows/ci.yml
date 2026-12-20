@@ -77,7 +77,7 @@ jobs:
             Windows) PV=pluginval-bin/pluginval.exe; WRAP= ;;
           esac
           $WRAP "$PV" --strictness-level 5 --skip-gui-tests \
-            --validate build/OpenGlitch_artefacts/Release/VST3/OpenGlitch.vst3
+            --validate build/OpenGlitch_artefacts/Release/VST3/GlitchGye.vst3
 
       - name: Package
         run: cmake --build build --config Release --target openglitch_package

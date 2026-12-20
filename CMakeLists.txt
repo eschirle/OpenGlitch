@@ -144,12 +144,17 @@ endif()
 option(OPENGLITCH_INSTALL_PLUGIN
     "Copy built plugins into the user's plugin folders after each build" ON)
 
+# The name hosts list and the bundle file name. To install a second copy next
+# to another build, change it together with PLUGIN_CODE and BUNDLE_ID: hosts
+# identify plugins by those, not by the file name.
+set(OPENGLITCH_PRODUCT_NAME "GlitchGye")
+
 juce_add_plugin(OpenGlitch
-    PRODUCT_NAME "OpenGlitch"
+    PRODUCT_NAME "${OPENGLITCH_PRODUCT_NAME}"
     COMPANY_NAME "OpenGlitch Project"
-    BUNDLE_ID com.openglitch.plugin
+    BUNDLE_ID com.openglitch.glitchgye
     PLUGIN_MANUFACTURER_CODE OpGl
-    PLUGIN_CODE Oglt
+    PLUGIN_CODE Ggye
     FORMATS ${OPENGLITCH_FORMATS}
     LV2URI "https://github.com/MiWCryptAnalytics/OpenGlitch"
     VST3_CATEGORIES Fx
@@ -207,8 +212,8 @@ set(OPENGLITCH_PACKAGE_COMMANDS
     COMMAND ${CMAKE_COMMAND} -E rm -rf "${OPENGLITCH_PACKAGE_STAGE}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${OPENGLITCH_PACKAGE_STAGE}"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${OPENGLITCH_ARTEFACTS}/VST3/OpenGlitch.vst3"
-            "${OPENGLITCH_PACKAGE_STAGE}/OpenGlitch.vst3"
+            "${OPENGLITCH_ARTEFACTS}/VST3/${OPENGLITCH_PRODUCT_NAME}.vst3"
+            "${OPENGLITCH_PACKAGE_STAGE}/${OPENGLITCH_PRODUCT_NAME}.vst3"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${OPENGLITCH_ARTEFACTS}/Standalone"
             "${OPENGLITCH_PACKAGE_STAGE}")
@@ -216,14 +221,14 @@ set(OPENGLITCH_PACKAGE_DEPENDS OpenGlitch_VST3 OpenGlitch_Standalone)
 if(APPLE)
     list(APPEND OPENGLITCH_PACKAGE_COMMANDS
         COMMAND ${CMAKE_COMMAND} -E copy_directory
-                "${OPENGLITCH_ARTEFACTS}/AU/OpenGlitch.component"
-                "${OPENGLITCH_PACKAGE_STAGE}/OpenGlitch.component")
+                "${OPENGLITCH_ARTEFACTS}/AU/${OPENGLITCH_PRODUCT_NAME}.component"
+                "${OPENGLITCH_PACKAGE_STAGE}/${OPENGLITCH_PRODUCT_NAME}.component")
     list(APPEND OPENGLITCH_PACKAGE_DEPENDS OpenGlitch_AU)
 elseif(UNIX)
     list(APPEND OPENGLITCH_PACKAGE_COMMANDS
         COMMAND ${CMAKE_COMMAND} -E copy_directory
-                "${OPENGLITCH_ARTEFACTS}/LV2/OpenGlitch.lv2"
-                "${OPENGLITCH_PACKAGE_STAGE}/OpenGlitch.lv2")
+                "${OPENGLITCH_ARTEFACTS}/LV2/${OPENGLITCH_PRODUCT_NAME}.lv2"
+                "${OPENGLITCH_PACKAGE_STAGE}/${OPENGLITCH_PRODUCT_NAME}.lv2")
     list(APPEND OPENGLITCH_PACKAGE_DEPENDS OpenGlitch_LV2)
 endif()
 
@@ -304,7 +309,7 @@ if(OPENGLITCH_BUILD_TESTS)
         JUCE_USE_CURL=0
         OPENGLITCH_VERSION="${PROJECT_VERSION}"
         JUCE_PLUGINHOST_VST3=1 # wrapper tests host the built .vst3 like a DAW
-        OPENGLITCH_VST3_DIR="${CMAKE_BINARY_DIR}/OpenGlitch_artefacts/$<CONFIG>/VST3/OpenGlitch.vst3"
+        OPENGLITCH_VST3_DIR="${CMAKE_BINARY_DIR}/OpenGlitch_artefacts/$<CONFIG>/VST3/${OPENGLITCH_PRODUCT_NAME}.vst3"
         JUCE_MODAL_LOOPS_PERMITTED=1) # tests pump the message loop to flush async updates
     add_dependencies(OpenGlitchTests OpenGlitch_VST3)
     target_link_libraries(OpenGlitchTests PRIVATE

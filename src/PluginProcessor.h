@@ -2,6 +2,10 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -42,8 +46,9 @@ public:
 
     juce::AudioProcessorParameter* getBypassParameter() const override;
 
-    // Exposed for the Phase 4 editor: parameter tree and the sequencer
-    // position last reported by the Heavy context (-1 before playback).
+    // Exposed for the editor: parameter tree and the sequencer position last
+    // reported by the Heavy context (-1 before playback). In Loop mode that is
+    // the step within the pattern; in Song mode the absolute song 16th.
     juce::AudioProcessorValueTreeState apvts;
     int getCurrentStep() const noexcept { return playheadStep.load (std::memory_order_relaxed); }
     float getDisplayBpm() const noexcept { return displayBpm.load (std::memory_order_relaxed); }
@@ -59,6 +64,67 @@ public:
     // Per-block output peak history for the LCD waveform (tearing is harmless).
     float getOutputPeak (int index) const noexcept { return outputPeaks[(size_t) index & 255]; }
     int getOutputPeakIndex() const noexcept { return outputPeakIndex.load (std::memory_order_relaxed); }
+
+    // Sequencer modes. Loop repeats the pattern (up to 4 bars); Song plays a
+    // song-long grid of 16ths where every placed effect sounds exactly once,
+    // at its own spot. The mode is the automatable "seq_mode" parameter.
+    static constexpr int maxLoopSteps = 64;                   // 4 bars of 16ths
+    static constexpr int maxSongBars = 1024;                  // ~34 min at 120 BPM
+    static constexpr int songCells = maxSongBars * 16;
+    static constexpr int tieValue = 10;
+    bool isSongMode() const noexcept { return modeRaw->load (std::memory_order_relaxed) >= 0.5f; }
+
+    // Song grid (cell = one song 16th; values as the step parameters: 0 dry,
+    // 1..9 effect, 10 Tie). The plugin owns it: this array is the only copy,
+    // readable from any thread without locking (the audio thread does), and
+    // written into the saved state only when the host asks for it.
+    int getSongCell (int cell) const noexcept
+    {
+        return (cell >= 0 && cell < songCells) ? (int) song[(size_t) cell].load (std::memory_order_relaxed) : 0;
+    }
+    void writeSongCells (int firstCell, const std::vector<int>& values);
+    void clearSongBars (int firstBar, int numBars);
+    void randomizeSongBars (int firstBar, int numBars); // the DICE button in Song mode
+    int getSongVersion() const noexcept { return songVersion.load (std::memory_order_relaxed); }
+    // Song length in bars: the timeline's scroll range. Hosts don't report the
+    // length of a project, so it is a setting that grows as playback passes it.
+    int getSongBars() const noexcept { return songBars.load (std::memory_order_relaxed); }
+    void setSongBars (int bars) noexcept { songBars.store (juce::jlimit (1, maxSongBars, bars), std::memory_order_relaxed); }
+
+    // Editor and timeline view settings, saved with the session. Plain
+    // values, so the editor can read them every frame without locking.
+    int getTimelineZoom() const noexcept { return timelineZoom.load (std::memory_order_relaxed); } // 1, 2 or 4 bars
+    void setTimelineZoom (int bars) noexcept { timelineZoom.store (bars >= 4 ? 4 : bars >= 2 ? 2 : 1, std::memory_order_relaxed); }
+    bool getTimelineFollow() const noexcept { return timelineFollow.load (std::memory_order_relaxed); }
+    void setTimelineFollow (bool shouldFollow) noexcept { timelineFollow.store (shouldFollow, std::memory_order_relaxed); }
+    int getTimelineScroll() const noexcept { return timelineScroll.load (std::memory_order_relaxed); } // first bar on screen
+    void setTimelineScroll (int bar) noexcept { timelineScroll.store (juce::jlimit (0, maxSongBars - 1, bar), std::memory_order_relaxed); }
+    double getEditorScale() const noexcept { return editorScale.load (std::memory_order_relaxed); }
+    void setEditorScale (double scale) noexcept { editorScale.store (juce::jlimit (0.5, 2.5, scale), std::memory_order_relaxed); }
+
+    // Waveform for the timeline: peak level into and out of the engine, 16
+    // bins per 16th. The loop scope is binned across the pattern (Loop mode),
+    // the song scope across the whole song (Song mode). Each pass overwrites
+    // the bins it crosses, so the trace behind the playhead is fresh and
+    // ahead of it is the previous pass.
+    static constexpr int scopeBinsPerStep = 16;
+    static constexpr int loopScopeBins = maxLoopSteps * scopeBinsPerStep;
+    static constexpr int songScopeBins = songCells * scopeBinsPerStep;
+    float getLoopScope (int bin, bool output) const noexcept
+    {
+        const auto& a = output ? scopeOut : scopeIn;
+        return a[(size_t) juce::jlimit (0, loopScopeBins - 1, bin)].load (std::memory_order_relaxed);
+    }
+    float getSongScope (int bin, bool output) const noexcept
+    {
+        if (bin < 0 || bin >= songScopeBins)
+            return 0.0f;
+        const auto& a = output ? songScopeOut : songScopeIn;
+        return (float) a[(size_t) bin].load (std::memory_order_relaxed) * (1.0f / 255.0f);
+    }
+    // Continuous song position in 16ths at the last block start; -1 while the
+    // transport is stopped (the standalone clock always runs).
+    double getSongSixteenth() const noexcept { return songSixteenth.load (std::memory_order_relaxed); }
 
     // Pattern system: 16 banks stored in the APVTS state tree. The step
     // and length parameters always hold the *active* pattern; edits are
@@ -101,7 +167,27 @@ private:
     void loadPattern (int slot);
 
     juce::AudioParameterChoice* patternParam = nullptr;
-    std::array<juce::RangedAudioParameter*, 16> stepParams {};
+    std::array<juce::RangedAudioParameter*, maxLoopSteps> stepParams {};
+    std::array<std::atomic<float>*, maxLoopSteps> stepRaw {};
+    std::atomic<float>* modeRaw = nullptr;
+    int stepValue (int step) const noexcept
+    {
+        return (int) std::lround (stepRaw[(size_t) step]->load (std::memory_order_relaxed));
+    }
+
+    // Saved state. Hosts may save or load from any thread, including while
+    // the editor is changing things, so every write into apvts.state by this
+    // plugin, and the save and load themselves, hold stateLock. (The audio
+    // thread never takes it.) Song cells and view settings live outside the
+    // tree and are only written into it, in the same format, at save time.
+    juce::CriticalSection stateLock;
+    juce::ValueTree songToTree() const;              // the song as a SONG node
+    void loadSongFrom (const juce::ValueTree& node); // and back
+    std::unique_ptr<std::atomic<std::int8_t>[]> song;
+    std::atomic<int> songVersion { 0 };
+    std::atomic<int> songBars { 32 }, timelineZoom { 1 }, timelineScroll { 0 };
+    std::atomic<bool> timelineFollow { true };
+    std::atomic<double> editorScale { 1.0 };
     juce::RangedAudioParameter* lengthParam = nullptr;
     std::atomic<float>* lengthRaw = nullptr;
     std::atomic<float>* swingRaw = nullptr;
@@ -206,6 +292,7 @@ private:
     double standalonePpq = 0.0; // virtual timeline when no host provides one
     double lastSentBpm = 0.0;
     bool wasPlaying = false;
+    bool lastSongMode = false;
     long long lastFiredTick = std::numeric_limits<long long>::min();
 
     std::atomic<int> playheadStep { -1 };
@@ -218,6 +305,21 @@ private:
     std::atomic<float> lfoValueA[2] { 0.0f, 0.0f };
     float outputPeaks[256] = {};
     std::atomic<int> outputPeakIndex { 0 };
+
+    // Timeline waveform capture (audio thread writes, editor reads).
+    void captureScope (const float* inL, const float* inR, const float* outL,
+                       const float* outR, int numSamples);
+    void flushScopeBin();
+    std::array<std::atomic<float>, loopScopeBins> scopeIn, scopeOut;
+    std::unique_ptr<std::atomic<std::uint8_t>[]> songScopeIn, songScopeOut;
+    bool blockSongMode = false;
+    int scopeTarget = -1;               // 0 loop scope, 1 song scope
+    std::atomic<double> songSixteenth { -1.0 };
+    bool blockRunning = false;          // transport running this block
+    double blockSixteenth = 0.0;        // 16th position at the block start
+    double sixteenthsPerSample = 0.0;
+    int scopeBin = -1;                  // bin currently being accumulated
+    float scopeAccIn = 0.0f, scopeAccOut = 0.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (OpenGlitchAudioProcessor)
 };

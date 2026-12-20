@@ -23,10 +23,19 @@ on the next build.
 
 JUCE drives the sequencer everywhere. When a DAW timeline is present the Pd
 metro is switched off and every 16th note is derived from `ppqPosition` and
-scheduled sample-accurately into the Heavy context (`host_tick`), so the grid
-locks to the DAW bar and follows loops, relocates and tempo changes. Step 1
-is always the start of a bar; on transport stop the engine falls back to
-clean dry. Without a timeline a virtual transport free-runs, so swing, chaos
+scheduled sample-accurately into the Heavy context, so the grid locks to
+the DAW bar and follows loops, relocates and tempo changes. Step 1 is always
+the start of a bar; on transport stop the engine falls back to clean dry.
+
+JUCE also decides *what* plays on each 16th. It sends the step value
+(effect, dry or Tie) on `host_fx`, then `host_tick` with an index of 16 or
+more; indices from 16 up skip the patch's own 16-step table (which
+`host_tick` 0–15 still uses, so the patch works standalone in Pd), and the
+playhead output echoes the index back. That lets the value come from
+anywhere: the loop pattern (`step_N`, up to 64 steps) or, in Song mode, the
+song grid. When playback starts inside a span (transport start, relocate,
+loop jump) the engine looks back to the span's trigger, so the effect
+sounds at once instead of waiting for the next one. Without a timeline a virtual transport free-runs, so swing, chaos
 and spans behave identically in DAWs and standalone.
 
 Swing (0–100%) is sample-accurately scheduled in hosted mode and delays
@@ -34,9 +43,9 @@ odd-step firing in the standalone clock.
 
 ## Sequencer and effects
 
-Nine effect rows × 16 step columns; only one effect sounds at a time, gated
-in with equal-power crossfades (De-Click, 1–30 ms). Effect indices for the
-`step_1..16` parameters:
+Nine effects; only one sounds at a time, gated in with equal-power
+crossfades (De-Click, 1–30 ms). Effect indices for the `step_N` parameters
+and the song grid:
 
 | # | Effect | Character | Controls |
 |---|--------|-----------|----------|
@@ -62,8 +71,19 @@ the FX randomiser dices every effect knob and output strip, with a non-zero
 Seed making rolls reproducible and advancing per press. The Delay's bus
 input (not its wet output) is gated, so its tail rings out past the step.
 
-**Patterns:** 16 banks, per-pattern length (1–16 steps) for odd meters and
-polymeter, and MIDI notes 36–51 (C1–D#2) switch banks live. Edits always
+**Modes:** `seq_mode` (automatable) picks **Loop** or **Song**. Loop plays
+the pattern on repeat. Song plays a song-long grid of 16ths (up to 1024
+bars, 4/4 assumed) where each cell sounds once, at its own song position;
+empty cells are dry and spans may cross bar lines. The song grid lives in
+the plugin state (a `SONG` child with one property per non-empty bar), not
+in parameters, and the audio thread reads it from a lock-free mirror. Hosts
+don't report a project's length, so the song length in bars is a setting
+that also grows when playback runs past it.
+
+**Patterns (Loop mode):** 16 banks, per-pattern length (1–64 steps, so up
+to 4 bars) for odd meters and polymeter, and MIDI notes 36–51 (C1–D#2)
+switch banks live (ignored in Song mode). Banks saved before 4-bar loops
+hold 16 steps and load with the rest empty. Edits always
 record into the active slot; shift-click a slot copies the current pattern
 there; `<` `>` rotate the grid within its length. Four factory templates
 (stutter, buildup, halftime wreck, ambient smear) sit on T1–T4.
@@ -109,11 +129,34 @@ strategy.
 
 ## GUI
 
-The editor recreates the Glitch matrix: click a cell to assign the effect,
-click again to clear, drag to paint, drag across a row to tie a span,
-right-click to erase a column. The playhead lamp and column wash follow the
-sequencer, an LCD shows step and tempo, the bottom panel swaps to the knobs
-of the last-touched effect, and the right-hand strip carries Chaos / Drive /
+The pattern is edited on a timeline (`GlitchTimeline`): a palette of the nine
+effects above one lane snapped to the 16th grid, under a ruler labelled
+with song positions (bar.beat). In Loop mode the lane spans the pattern,
+zoomed to fit its length (1–4 bars). In Song mode it is a window onto the
+whole song: 1, 2 or 4 bars on screen, scrolled a bar at a time with the
+arrow buttons (shift: a screen), the mouse wheel or the overview strip under
+the lane, or paged along with the playhead by FOLLOW (scrolling by hand turns
+it off). The Song-mode strip reads FOLLOW, the arrows, ZOOM, BARS.
+DICE and CLEAR act on the bars on screen in Song mode. Drag a palette chip onto the lane to drop that effect on a
+16th (or onto a region to recolour it), click-drag on empty lane to draw the
+selected effect, drag a region to move it and its edges to resize it.
+Double-click, Delete or the right-click menu removes a region; arrow keys
+nudge the selected one. Edits overwrite: a region dropped inside another
+trims it, and the remainder keeps playing after it.
+
+The lane is only a view of the cells (the `step_N` parameters, or the song
+grid): a region is a trigger followed by Tie cells, converted by the pure
+functions in the `timeline` namespace. Leading Ties at step 1 (left by the rotate buttons)
+are drawn as a continuation of the region that wraps around from the loop
+end.
+
+Behind the regions the processor's pattern-locked scope draws the peak
+level into the engine (faint ghost) and out of it (coloured by the effect
+owning that 16th), 16 bins per 16th, overwritten each pass; Song mode keeps
+one trace per song 16th, so every bar shows what played there. Ahead of the
+playhead is the previous pass, drawn dimmer. A NOW readout names the
+sounding effect and song position, an LCD shows step and tempo, the bottom
+panel swaps to the knobs of the last-picked effect, and the right-hand strip carries Chaos / Drive /
 Filter / Mix plus Bypass. Everything binds through APVTS attachments. The
 window is resizable (locked aspect ratio, scale persisted in plugin state),
 every control has a tooltip, and clicking the logo opens the About overlay.

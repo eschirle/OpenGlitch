@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <vector>
 
 #include "PluginProcessor.h"
 
@@ -40,73 +41,194 @@ public:
                            juce::Slider::SliderStyle, juce::Slider&) override;
 };
 
-// The 9x16 effect matrix: click assigns, click-again clears, drag paints,
-// right-click erases the column. One effect per column, like the original.
-class StepMatrix : public juce::Component,
-                   public juce::TooltipClient
+// The timeline's data model. Cells are 16ths holding the step values the
+// engine plays (0 = dry, 1..9 = effect trigger, 10 = Tie); a region is a
+// trigger followed by its Ties. In Loop mode the cells are the step_N
+// parameters, in Song mode the processor's song grid. These pure functions
+// convert between cells and regions and implement the edits, so gestures are
+// testable without a mouse.
+namespace timeline
+{
+    using Cells = std::vector<int>;
+    constexpr int tie = 10;
+
+    struct Region
+    {
+        int start = 0, length = 1, effect = 1;
+        // Leading Ties at the loop start that carry the region wrapping around
+        // from the end of the loop (left there by the rotate buttons). Drawn
+        // in the wrapped effect's colour; written back as Ties, not a trigger.
+        bool continuation = false;
+        int end() const noexcept { return start + length; } // exclusive
+        bool contains (int cell) const noexcept { return cell >= start && cell < end(); }
+    };
+
+    // wrapLength is the loop length (leading Ties continue the region that
+    // reaches the loop end); 0 for the song grid, which doesn't wrap.
+    std::vector<Region> regionsFrom (const Cells& cells, int wrapLength);
+    Cells cellsFrom (const std::vector<Region>& regions, size_t size);
+
+    // Index of the region covering a cell, or -1.
+    int regionAt (const std::vector<Region>& regions, int cell);
+
+    // Every edit returns new cell values. Inserting overwrites whatever it
+    // lands on: overlapped regions are trimmed, and the part past the
+    // inserted one survives as its own region.
+    Cells inserted (const Cells& cells, int wrapLength, Region region);
+    Cells drawn (const Cells& cells, int wrapLength, int effect, int fromCell, int toCell);
+    Cells dropped (const Cells& cells, int wrapLength, int effect, int cell); // recolours a hit region
+    Cells moved (const Cells& cells, int wrapLength, int regionCell, int newStart);
+    Cells resized (const Cells& cells, int wrapLength, int regionCell, int newStart, int newEnd);
+    Cells removed (const Cells& cells, int wrapLength, int regionCell);
+    Cells recoloured (const Cells& cells, int wrapLength, int regionCell, int effect);
+} // namespace timeline
+
+// The glitch timeline. A palette of the nine effects sits above one lane
+// snapped to the 16th-note grid, under a bar.beat ruler, with the live
+// waveform passing through the engine behind coloured effect regions.
+//   Loop mode: the lane is the repeating pattern (1-4 bars, zoomed to fit).
+//   Song mode: the lane is a window onto the whole song (1, 2 or 4 bars on
+//   screen, scrolled with the wheel or the overview strip, or following the
+//   playhead); every effect sounds once, where it was placed.
+// Gestures:
+//   drag a palette chip onto the lane   drop that effect on a 16th
+//   click-drag on empty lane            draw the selected effect
+//   drag a region / its edges           move / resize it
+//   double-click, right-click, Delete   remove (right-click also recolours)
+class GlitchTimeline : public juce::Component,
+                       public juce::TooltipClient
 {
 public:
-    explicit StepMatrix (juce::AudioProcessorValueTreeState& state);
+    explicit GlitchTimeline (OpenGlitchAudioProcessor& proc);
 
-    juce::String getTooltip() override; // per-effect blurbs + the gesture cheat sheet
+    juce::String getTooltip() override;
 
+    // Called whenever an effect is picked (palette chip or region), so the
+    // knob panel can follow.
     std::function<void (int effectIndex)> onEffectTouched;
 
-    void setPlayheadColumn (int column);
-    void advanceFlashes(); // decay trigger flares, driven by the editor timer
-    void clearAll();
+    void refresh();     // editor timer: playhead, follow, waveform, song sync
+    void clearAll();    // Loop: the whole pattern. Song: the bars on screen.
+    void diceVisible(); // Song: roll the bars on screen.
+    bool isSongMode() const noexcept { return songMode; }
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    bool keyPressed (const juce::KeyPress&) override;
 
-    // Gesture logic, exposed for tests: press paints (or arms a clear if the
-    // cell already holds this effect), dragging rightwards along the row ties
-    // the passed columns into a span, release performs an armed clear.
-    void handlePress (int col, int row);
-    void handleDrag (int col, int row);
-    void handleRelease();
-    void handleErase (int col);
+    // Edits (public for tests). Cells are pattern steps in Loop mode and
+    // absolute song 16ths in Song mode.
+    void dropEffect (int effect, int cell);
+    void drawRegion (int effect, int fromCell, int toCell);
+    void moveRegion (int regionCell, int newStart);
+    void resizeRegion (int regionCell, int newStart, int newEnd);
+    void removeRegion (int regionCell);
+    void recolourRegion (int regionCell, int effect);
+
+    int getSelectedEffect() const noexcept { return brush; }
+    void selectEffect (int effect);
+
+    // The window on screen, in cells.
+    int viewStart() const noexcept;
+    int viewCells() const noexcept;
+    void scrollToBar (int bar); // Song mode; a user scroll also turns Follow off
+    void scrollBy (int bars);   // Song mode, by hand (the sequencer bar's arrows): Follow off
+
+    // Layout, in local coordinates.
+    juce::Rectangle<float> paletteBounds() const;
+    juce::Rectangle<float> chipBounds (int effect) const;
+    juce::Rectangle<float> rulerBounds() const;
+    juce::Rectangle<float> laneBounds() const;
+    juce::Rectangle<float> overviewBounds() const; // Song mode only
+    float cellX (double cell) const;
 
 private:
-    float cellWidth() const;
-    float rowHeight() const;
-    float columnX (int col) const;
-    bool locateCell (juce::Point<float> pos, int& col, int& row) const;
-    void setStep (int col, int value);
+    enum class Drag { none, draw, move, resizeStart, resizeEnd, chip, overview };
+    enum class Edge { none, start, end };
 
-    static constexpr int labelWidth = 112;
-    static constexpr int lampHeight = 18;
-    static constexpr float groupGap = 7.0f;
+    const timeline::Cells& cells() const noexcept { return songMode ? songCells : loopCells; }
+    int wrapLength() const noexcept { return songMode ? 0 : patternLength; }
+    int contentEnd() const noexcept; // cells past this never play (loop length / song end)
+    bool isPastSongLimit() const noexcept // playhead beyond the last bar Song mode can hold
+    {
+        return songMode && songPos >= (double) OpenGlitchAudioProcessor::songCells;
+    }
+    long long songIndexOf (int cell) const noexcept; // song 16th shown at a cell (ruler, grid)
+    void rebuildRegions();
+    void syncSongFromProcessor();
+    void userScroll (int bar);
 
-    std::array<int, 16> steps {};
-    std::array<std::unique_ptr<juce::ParameterAttachment>, 16> attachments;
-    std::unique_ptr<juce::ParameterAttachment> lengthAttachment;
+    int moveLimit (int length) const noexcept; // last start a moved region may take
+    int cellAt (float x) const;      // cell under x, clamped to the window
+    int boundaryAt (float x) const;  // nearest grid line under x, in the window
+    int effectChipAt (juce::Point<float>) const;
+    int regionIndexAt (juce::Point<float>, Edge& edge) const;
+    void commit (const timeline::Cells& next);
+    void showRegionMenu (int regionCell);
+    void paintPalette (juce::Graphics&);
+    void paintRuler (juce::Graphics&, double playCell);
+    void paintLane (juce::Graphics&, double playCell);
+    void paintOverview (juce::Graphics&);
+    juce::String positionLabel (long long sixteenth, bool withSixteenth) const;
+
+    OpenGlitchAudioProcessor& processor;
+    timeline::Cells loopCells = timeline::Cells ((size_t) OpenGlitchAudioProcessor::maxLoopSteps, 0);
+    timeline::Cells songCells = timeline::Cells ((size_t) OpenGlitchAudioProcessor::songCells, 0);
+    int syncedSongVersion = -1;
+    std::vector<timeline::Region> regions; // of the current mode's cells
+    std::vector<std::unique_ptr<juce::ParameterAttachment>> attachments;
+    std::unique_ptr<juce::ParameterAttachment> lengthAttachment, modeAttachment;
+    bool songMode = false;
     int patternLength = 16;
-    int playheadColumn = -1;
-    float columnFlash[16] = {}; // per-column trigger flare, decays each tick
-    bool pendingClearOnUp = false; // click-in-place toggles; dragging cancels it
-    int lastPaintCol = -1, lastPaintRow = -1; // for drag-to-span gestures
 
-    // Grid tips hold off until the hand has settled, so they don't pop up
-    // mid-pattern-drawing; real pointer travel (not the synthetic move the
-    // appearing tip window itself generates) restarts the quiet period.
+    // Song view (mirrors the processor's saved view settings).
+    int zoomBars = 1, scrollBar = 0, songBars = 32;
+    bool follow = true;
+    float wheelAccum = 0.0f;
+
+    int brush = 3;           // selected effect: chip highlight, draw colour, knob panel
+    int selectedStart = -1;  // start cell of the selected region, -1 = none
+    int playStep = -1;       // engine's sounding cell (honours swing and chaos)
+    double songPos = -1.0;   // continuous song 16th, -1 = stopped
+    long long cycleStart = 0;  // song 16th where the current loop pass began
+    int flashCell = -1;      // most recent trigger, flared briefly
+    float flashAmount = 0.0f;
+
+    Drag drag = Drag::none;
+    timeline::Cells dragOrigin;
+    int dragRegionStart = -1, dragRegionEnd = -1, dragAnchor = 0, dragGrabOffset = 0;
+    int chipDragEffect = 0;
+    juce::Point<float> mousePos { -1.0f, -1.0f };
+    bool mouseInside = false;
+
     static constexpr juce::uint32 tipHoldOffMs = 900;
     juce::uint32 lastMouseActivityMs = 0;
-    juce::Point<float> lastMovePos { -100.0f, -100.0f };
 };
 
-// Strip below the matrix: pattern banks 1..16 (click to switch, shift-click to
-// copy the current pattern there), plus pattern length and swing.
+// Strip below the timeline. Left: the LOOP / SONG switch. In Loop mode the
+// pattern banks 1..16 (click to switch, shift-click to copy the current
+// pattern there) and the pattern Length (up to 4 bars). In Song mode, left to
+// right: Follow, the scroll arrows, the zoom (1, 2 or 4 bars) and the song
+// length in bars. Swing on the right in both.
 class SequencerBar : public juce::Component,
                      public juce::TooltipClient
 {
 public:
     explicit SequencerBar (OpenGlitchAudioProcessor& proc);
 
-    juce::String getTooltip() override; // teaches shift-click copy + MIDI switching
+    juce::String getTooltip() override;
+
+    // Song mode's arrows: -1 / +1 bar (a page with shift). The editor routes it to the
+    // timeline, which owns the scroll position.
+    std::function<void (int bars)> onScroll;
+
+    void refresh(); // editor timer: picks up mode / view changes made elsewhere
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -114,11 +236,19 @@ public:
 
 private:
     juce::Rectangle<float> slotBounds (int slot) const;
+    juce::Rectangle<float> modeBounds (int mode) const;  // 0 Loop, 1 Song
+    juce::Rectangle<float> zoomBounds (int index) const; // 1, 2, 4 bars
+    juce::Rectangle<float> followBounds() const;
+    juce::Rectangle<float> arrowBounds (int dir) const; // -1 left, +1 right
+    bool canScroll (int dir) const;
+    void updateVisibility();
 
     OpenGlitchAudioProcessor& processor;
-    std::unique_ptr<juce::ParameterAttachment> patternAttachment;
+    std::unique_ptr<juce::ParameterAttachment> patternAttachment, modeAttachment;
     int activeSlot = 0;
-    juce::Slider lengthSlider, swingSlider;
+    bool songMode = false, follow = true;
+    int zoom = 1, scroll = 0, bars = 32;
+    juce::Slider lengthSlider, swingSlider, barsSlider;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> lengthAttachment,
         swingAttachment;
 };
@@ -283,7 +413,7 @@ private:
 
     OpenGlitchAudioProcessor& processorRef;
 
-    StepMatrix matrix;
+    GlitchTimeline timelineView;
     SequencerBar sequencerBar;
     EffectPanel effectPanel;
     LfoPanel lfoPanel;

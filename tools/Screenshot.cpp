@@ -4,6 +4,8 @@
 
 #include "PluginProcessor.h"
 
+#include <array>
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
@@ -28,12 +30,64 @@ int main (int argc, char** argv)
     setParam ("lfo2_depth", 0.6f);
     setParam ("lfo2_target", (float) lfo::lfo1Rate);
 
+    auto option = [argc, argv] (const char* name) -> juce::String
+    {
+        for (int a = 2; a < argc - 1; ++a)
+            if (juce::String (argv[a]) == name)
+                return argv[a + 1];
+        return {};
+    };
+    auto flag = [argc, argv] (const char* name)
+    {
+        for (int a = 2; a < argc; ++a)
+            if (juce::String (argv[a]) == name)
+                return true;
+        return false;
+    };
+    // Regions as { start 16th, length, effect } -> cell values.
+    auto cellsOf = [] (std::initializer_list<std::array<int, 3>> regions, int size)
+    {
+        std::vector<int> cells ((size_t) size, 0);
+        for (const auto& r : regions)
+        {
+            cells[(size_t) r[0]] = r[2];
+            for (int k = 1; k < r[1]; ++k)
+                cells[(size_t) (r[0] + k)] = OpenGlitchAudioProcessor::tieValue;
+        }
+        return cells;
+    };
+
+    // "--song" switches to Song mode with a demo arrangement across 4 bars;
+    // "--zoom 1|2|4" picks the bars on screen.
+    if (flag ("--song"))
+    {
+        setParam ("seq_mode", 1.0f);
+        processor.writeSongCells (0, cellsOf ({ { 0, 2, 3 }, { 6, 2, 7 }, { 10, 2, 6 }, { 14, 4, 5 },
+                                                { 20, 4, 1 }, { 26, 2, 9 }, { 30, 2, 2 },
+                                                { 32, 8, 8 }, { 44, 2, 4 },
+                                                { 48, 1, 3 }, { 50, 1, 3 }, { 52, 1, 3 },
+                                                { 54, 4, 7 }, { 60, 4, 1 } }, 64));
+        processor.setSongBars (24);
+    }
+    if (auto zoom = option ("--zoom"); zoom.isNotEmpty())
+        processor.setTimelineZoom (zoom.getIntValue());
+
+    // "--length 32" makes the loop two bars, with a second bar to show.
+    if (auto length = option ("--length"); length.isNotEmpty())
+    {
+        const auto second = cellsOf ({ { 0, 4, 9 }, { 6, 2, 5 }, { 10, 1, 3 }, { 11, 1, 3 }, { 12, 4, 1 } }, 16);
+        for (int i = 0; i < 16; ++i)
+            setParam (("step_" + juce::String (17 + i)).toRawUTF8(), (float) second[(size_t) i]);
+        setParam ("seq_length", (float) length.getIntValue());
+    }
+
     processor.setPlayConfigDetails (2, 2, 48000.0, 512);
     processor.prepareToPlay (48000.0, 512);
     juce::AudioBuffer<float> audio (2, 512);
     juce::MidiBuffer midi;
     int sample = 0;
-    for (int block = 0; block < 60; ++block)
+    const int warmupBlocks = option ("--blocks").isNotEmpty() ? option ("--blocks").getIntValue() : 220;
+    for (int block = 0; block < warmupBlocks; ++block) // default: past one full bar, so the waveform fills in
     {
         for (int i = 0; i < 512; ++i, ++sample)
         {

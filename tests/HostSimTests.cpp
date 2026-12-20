@@ -2,7 +2,9 @@
 // AudioPlayHead (transport, tempo, ppq) the way a DAW does. This is the layer
 // pluginval and the DSP tests both miss.
 #include <catch2/catch_test_macros.hpp>
+#include <atomic>
 #include <set>
+#include <thread>
 
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -517,10 +519,82 @@ TEST_CASE ("host: 16 pattern banks, midi note 51 selects the last", "[host][patt
 
 #include "PluginEditor.h"
 
-TEST_CASE ("matrix gestures: paint, span-drag, stretch, toggle, erase", "[host][ui]")
+TEST_CASE ("timeline model: regions round-trip through cell values", "[ui][timeline]")
+{
+    using namespace timeline;
+    const Cells cells { 3, 0, 7, 10, 10, 0, 10, 1, 0, 0, 0, 0, 5, 10, 10, 10 };
+    const auto rs = regionsFrom (cells, 16);
+    REQUIRE (rs.size() == 4); // the orphan Tie at step 7 continues dry: empty lane
+    REQUIRE ((rs[1].start == 2 && rs[1].length == 3 && rs[1].effect == 7));
+    REQUIRE ((rs[3].start == 12 && rs[3].length == 4 && rs[3].effect == 5));
+    REQUIRE (regionAt (rs, 4) == 1);
+    REQUIRE (regionAt (rs, 6) == -1);
+    REQUIRE (regionAt (rs, 15) == 3);
+
+    auto expected = cells;
+    expected[6] = 0;
+    REQUIRE (cellsFrom (rs, cells.size()) == expected);
+}
+
+TEST_CASE ("timeline model: leading Ties continue the region wrapping from the loop end", "[ui][timeline]")
+{
+    using namespace timeline;
+    // A span rotated across the loop boundary: steps 15-16 + 1-2 are one tape stop.
+    const Cells cells { 10, 10, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 10 };
+    auto rs = regionsFrom (cells, 16);
+    REQUIRE (rs.front().continuation);
+    REQUIRE (rs.front().effect == 1);
+    REQUIRE (rs.front().length == 2);
+    REQUIRE (cellsFrom (rs, cells.size()) == cells); // written back as Ties, not a retrigger
+
+    // Untouched by edits elsewhere...
+    REQUIRE (moved (cells, 16, 4, 6)[0] == tie);
+    // ...but once the wrapping region changes it stands on its own.
+    const auto recol = recoloured (cells, 16, 14, 6);
+    REQUIRE (recol[0] == 1);
+    REQUIRE (recol[1] == tie);
+
+    // The song grid doesn't wrap: leading Ties there are just empty.
+    REQUIRE (regionsFrom (cells, 0).front().start == 4);
+}
+
+TEST_CASE ("timeline model: inserting overwrites, trims and keeps the tail", "[ui][timeline]")
+{
+    using namespace timeline;
+    Cells cells (16, 0);
+    cells = drawn (cells, 16, 7, 0, 7);  // gater over the first half bar
+    REQUIRE (cells[0] == 7);
+    for (int i = 1; i < 8; ++i)
+        REQUIRE (cells[(size_t) i] == tie);
+
+    cells = drawn (cells, 16, 3, 5, 2);  // drawn right-to-left inside it
+    REQUIRE (cells[0] == 7);
+    REQUIRE (cells[1] == tie);
+    REQUIRE (cells[2] == 3);
+    REQUIRE (cells[5] == tie);
+    REQUIRE (cells[6] == 7);              // the gater's tail retriggers after
+    REQUIRE (cells[7] == tie);
+    REQUIRE (cells[8] == 0);
+}
+
+TEST_CASE ("timeline model: song regions cross bar lines", "[ui][timeline]")
+{
+    using namespace timeline;
+    Cells song (64, 0);
+    song = drawn (song, 0, 5, 14, 17); // reverser from bar 1 beat 4.3 into bar 2
+    const auto rs = regionsFrom (song, 0);
+    REQUIRE (rs.size() == 1);
+    REQUIRE ((rs[0].start == 14 && rs[0].length == 4));
+    song = moved (song, 0, 15, 40);    // grab it anywhere, drop it in bar 3
+    REQUIRE (song[14] == 0);
+    REQUIRE (song[40] == 5);
+    REQUIRE (song[43] == tie);
+}
+
+TEST_CASE ("timeline gestures drive the step parameters", "[host][ui][timeline]")
 {
     Harness h;
-    StepMatrix matrix (h.proc.apvts);
+    GlitchTimeline view (h.proc);
     auto step = [&] (int i)
     {
         return (int) std::lround (h.proc.apvts.getRawParameterValue ("step_" + juce::String (i))->load());
@@ -528,51 +602,245 @@ TEST_CASE ("matrix gestures: paint, span-drag, stretch, toggle, erase", "[host][
     for (int i = 1; i <= 16; ++i)
         h.setParam ("step_" + juce::String (i), 0.0f);
 
-    // Plain click paints; clicking again toggles it off.
-    matrix.handlePress (4, 2); // retrigger at step 5
-    matrix.handleRelease();
+    // Drop a chip on an empty 16th: a one-step region.
+    view.dropEffect (3, 4);
     REQUIRE (step (5) == 3);
-    matrix.handlePress (4, 2);
-    matrix.handleRelease();
+    REQUIRE (step (6) == 0);
+
+    // Stretch it to a beat from its right edge.
+    view.resizeRegion (4, 4, 8);
+    REQUIRE (step (5) == 3);
+    for (int i = 6; i <= 8; ++i)
+        REQUIRE (step (i) == 10);
+    REQUIRE (step (9) == 0);
+
+    // Dropping onto an existing region recolours it, keeping its span.
+    view.dropEffect (6, 6);
+    REQUIRE (step (5) == 6);
+    REQUIRE (step (8) == 10);
+
+    // Move it to the downbeat: the old spot is cleared.
+    view.moveRegion (4, 0);
+    REQUIRE (step (1) == 6);
+    REQUIRE (step (4) == 10);
     REQUIRE (step (5) == 0);
 
-    // Press empty and drag right: trigger plus ties.
-    matrix.handlePress (4, 2);
-    matrix.handleDrag (5, 2);
-    matrix.handleDrag (6, 2);
-    matrix.handleRelease();
-    REQUIRE (step (5) == 3);
-    REQUIRE (step (6) == 10);
-    REQUIRE (step (7) == 10);
+    // Moves clamp at the end of the bar.
+    view.moveRegion (0, 15);
+    REQUIRE (step (13) == 6);
+    REQUIRE (step (16) == 10);
 
-    // Press the EXISTING trigger and drag right: stretches, must NOT clear.
-    matrix.handlePress (4, 2);
-    matrix.handleDrag (8, 2); // fast flick skipping columns
-    matrix.handleRelease();
-    REQUIRE (step (5) == 3);
-    for (int i = 6; i <= 9; ++i)
-        REQUIRE (step (i) == 10);
+    // Pull the left edge in.
+    view.resizeRegion (12, 14, 16);
+    REQUIRE (step (13) == 0);
+    REQUIRE (step (15) == 6);
+    REQUIRE (step (16) == 10);
 
-    // Wobble within the pressed cell must not cancel a pending toggle-off.
-    matrix.handlePress (4, 2);
-    matrix.handleDrag (4, 2);
-    matrix.handleRelease();
-    REQUIRE (step (5) == 0); // cleared: it was a click, not a drag
+    // Draw across a region: it is overwritten.
+    view.drawRegion (2, 13, 15);
+    REQUIRE (step (14) == 2);
+    REQUIRE (step (16) == 10);
 
-    // Row change mid-drag starts a new block on the other row.
-    matrix.handlePress (0, 2);
-    matrix.handleDrag (1, 2);
-    matrix.handleDrag (2, 6); // jump to gater row
-    matrix.handleDrag (3, 6);
-    matrix.handleRelease();
-    REQUIRE (step (1) == 3);
-    REQUIRE (step (2) == 10);
-    REQUIRE (step (3) == 7);
-    REQUIRE (step (4) == 10);
+    view.removeRegion (15);
+    for (int i = 1; i <= 16; ++i)
+        REQUIRE (step (i) == 0);
+}
 
-    // Erase clears a column regardless of content.
-    matrix.handleErase (2);
-    REQUIRE (step (3) == 0);
+TEST_CASE ("timeline gestures in Song mode write the song grid", "[host][ui][timeline][song]")
+{
+    Harness h;
+    GlitchTimeline view (h.proc);
+    h.setParam ("seq_mode", 1.0f);
+    REQUIRE (view.isSongMode());
+
+    // Bar 2, beat 3: a crusher dropped there and stretched across the bar line.
+    view.dropEffect (6, 16 + 8);
+    view.resizeRegion (24, 24, 36);
+    REQUIRE (h.proc.getSongCell (24) == 6);
+    for (int c = 25; c < 36; ++c)
+        REQUIRE (h.proc.getSongCell (c) == 10);
+    REQUIRE (h.proc.getSongCell (36) == 0);
+    REQUIRE (h.proc.getSongCell (8) == 0); // bar 1 untouched: nothing repeats
+
+    // The loop pattern is a separate thing and stays as it was.
+    REQUIRE (juce::exactlyEqual (h.proc.apvts.getRawParameterValue ("step_10")->load(), 6.0f)); // demo pattern
+
+    view.removeRegion (30);
+    for (int c = 0; c < 64; ++c)
+        REQUIRE (h.proc.getSongCell (c) == 0);
+}
+
+TEST_CASE ("song mode: a placed effect plays in its own bar only", "[host][song]")
+{
+    Harness h;
+    h.setParam ("seq_mode", 1.0f);
+    std::vector<int> bar1 (16, 10);
+    bar1[0] = 7; // gater across all of bar 1
+    h.proc.writeSongCells (0, bar1);
+    h.playhead.playing = true; // 120 BPM: one bar = 2 s
+
+    std::vector<float> in1;
+    auto out1 = h.run (1.9, &in1);
+    REQUIRE (maxDiff (out1, in1) > 0.05f); // bar 1 is chopped
+
+    h.run (0.5); // into bar 2, past crossfades
+    std::vector<float> in2;
+    auto out2 = h.run (1.2, &in2);
+    REQUIRE (maxDiff (out2, in2) < 0.2f); // bar 2 is empty: dry, not a repeat
+    REQUIRE (h.proc.getCurrentStep() >= 16); // the playhead reports song 16ths
+}
+
+TEST_CASE ("song mode: playback starting inside a region engages it at once", "[host][song]")
+{
+    Harness h;
+    h.setParam ("seq_mode", 1.0f);
+    std::vector<int> bar1 (16, 10);
+    bar1[0] = 7;
+    h.proc.writeSongCells (0, bar1);
+    h.playhead.playing = true;
+    h.playhead.ppq = 2.0; // beat 3: inside the gater's span, on a Tie
+
+    std::vector<float> in;
+    auto out = h.run (0.4, &in);
+    REQUIRE (maxDiff (out, in) > 0.05f);
+}
+
+TEST_CASE ("song mode: MIDI notes don't switch pattern banks", "[host][song][midi]")
+{
+    Harness h;
+    h.setParam ("seq_mode", 1.0f);
+    h.playhead.playing = true;
+    h.midi.addEvent (juce::MidiMessage::noteOn (1, 37, (juce::uint8) 100), 0);
+    h.run (0.05);
+    pumpMessages();
+    REQUIRE (h.proc.getActivePattern() == 0);
+}
+
+TEST_CASE ("song mode: the grid and song length survive a save/load round-trip", "[host][song][state]")
+{
+    juce::MemoryBlock blob;
+    {
+        Harness h;
+        h.setParam ("seq_mode", 1.0f);
+        h.proc.writeSongCells (100, { 5, 10, 10, 0, 3 });
+        h.proc.setSongBars (48);
+        h.proc.getStateInformation (blob);
+    }
+
+    Harness h2;
+    h2.proc.setStateInformation (blob.getData(), (int) blob.getSize());
+    REQUIRE (h2.proc.isSongMode());
+    REQUIRE (h2.proc.getSongBars() == 48);
+    REQUIRE (h2.proc.getSongCell (100) == 5);
+    REQUIRE (h2.proc.getSongCell (102) == 10);
+    REQUIRE (h2.proc.getSongCell (103) == 0);
+    REQUIRE (h2.proc.getSongCell (104) == 3);
+    REQUIRE (h2.proc.getSongCell (99) == 0);
+}
+
+TEST_CASE ("song mode: past the song limit plays dry without trouble", "[host][song]")
+{
+    Harness h;
+    h.setParam ("seq_mode", 1.0f);
+    const int lastBar = OpenGlitchAudioProcessor::maxSongBars - 1;
+    std::vector<int> bar (16, 10);
+    bar[0] = 7; // gater across the very last bar Song mode can hold
+    h.proc.writeSongCells (lastBar * 16, bar);
+    h.playhead.playing = true;
+    h.playhead.ppq = (double) OpenGlitchAudioProcessor::maxSongBars * 4.0 - 1.0; // its last beat
+
+    std::vector<float> in1;
+    auto out1 = h.run (0.4, &in1);
+    REQUIRE (maxDiff (out1, in1) > 0.05f); // the last bar still glitches
+
+    h.run (0.5); // across the limit, past crossfades
+    std::vector<float> in2;
+    auto out2 = h.run (1.0, &in2);
+    REQUIRE (allFinite (out2));
+    REQUIRE (maxDiff (out2, in2) < 0.2f); // then dry
+    REQUIRE (h.proc.getCurrentStep() >= OpenGlitchAudioProcessor::songCells);
+}
+
+TEST_CASE ("state: song and view settings are saved once and reload cleanly", "[host][song][state]")
+{
+    juce::MemoryBlock first, second;
+    {
+        Harness h;
+        h.proc.writeSongCells (32, { 3, 10, 0, 7 });
+        h.proc.setTimelineZoom (4);
+        h.proc.setTimelineFollow (false);
+        h.proc.setTimelineScroll (12);
+        h.proc.getStateInformation (first);
+    }
+
+    Harness h2;
+    h2.proc.setStateInformation (first.getData(), (int) first.getSize());
+    REQUIRE (h2.proc.getTimelineZoom() == 4);
+    REQUIRE_FALSE (h2.proc.getTimelineFollow());
+    REQUIRE (h2.proc.getTimelineScroll() == 12);
+    REQUIRE (h2.proc.getSongCell (32) == 3);
+    REQUIRE (h2.proc.getSongCell (35) == 7);
+
+    // Saving again must not stack a second copy of the song next to the first.
+    h2.proc.getStateInformation (second);
+    auto xml = juce::AudioProcessor::getXmlFromBinary (second.getData(), (int) second.getSize());
+    REQUIRE (xml != nullptr);
+    int songNodes = 0;
+    for (auto* child : xml->getChildIterator())
+        if (child->hasTagName ("SONG"))
+            ++songNodes;
+    REQUIRE (songNodes == 1);
+}
+
+TEST_CASE ("state: a host saving on another thread while the editor writes is safe", "[host][song][state]")
+{
+    Harness h;
+    std::atomic<bool> done { false };
+    std::thread saver ([&]
+    {
+        while (! done.load())
+        {
+            juce::MemoryBlock blob;
+            h.proc.getStateInformation (blob); // an autosave mid-edit
+        }
+    });
+
+    for (int i = 0; i < 500; ++i)
+    {
+        h.proc.writeSongCells ((i % 64) * 16, std::vector<int> (16, i % 10));
+        h.proc.setTimelineScroll (i % 50);
+        h.proc.randomizeActivePattern(); // writes the pattern banks
+    }
+    done = true;
+    saver.join();
+
+    juce::MemoryBlock blob;
+    h.proc.getStateInformation (blob);
+    Harness h2;
+    h2.proc.setStateInformation (blob.getData(), (int) blob.getSize());
+    REQUIRE (h2.proc.getSongCell (63 * 16) == 499 % 10);
+}
+
+TEST_CASE ("loop mode: a two-bar pattern plays its second bar", "[host][pattern]")
+{
+    Harness h;
+    for (int i = 1; i <= 32; ++i)
+        h.setParam ("step_" + juce::String (i), i == 17 ? 7.0f : (i > 17 ? 10.0f : 0.0f));
+    h.setParam ("seq_length", 32.0f);
+    pumpMessages();
+    h.playhead.playing = true;
+
+    h.run (0.3);
+    std::vector<float> in1;
+    auto out1 = h.run (1.5, &in1);
+    REQUIRE (maxDiff (out1, in1) < 0.2f); // bar 1 is empty
+
+    h.run (0.3);
+    std::vector<float> in2;
+    auto out2 = h.run (1.5, &in2);
+    REQUIRE (maxDiff (out2, in2) > 0.05f); // bar 2 holds the gater
+    REQUIRE (h.proc.getCurrentStep() >= 16);
+    REQUIRE (h.proc.getCurrentStep() < 32);
 }
 
 TEST_CASE ("host: templates load factory patterns into the active slot", "[host][pattern]")
