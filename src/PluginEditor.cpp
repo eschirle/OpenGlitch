@@ -310,62 +310,25 @@ namespace
     }
 } // namespace
 
+// The cell conversions are the processor's (Regions.h), in cells instead of ticks.
 std::vector<Region> regionsFrom (const Cells& cells, int wrapLength)
 {
-    const int n = (int) cells.size();
+    constexpr int T = glitch::ticksPerSixteenth;
     std::vector<Region> out;
-    int i = 0;
-
-    if (wrapLength > 0 && n > 0 && cells[0] == tie)
-    {
-        wrapLength = juce::jmin (wrapLength, n);
-        int lead = 0;
-        while (lead < n && cells[(size_t) lead] == tie)
-            ++lead;
-        // Walk back from the loop end over its Ties to the trigger that sounds there.
-        int owner = 0;
-        for (int t = wrapLength - 1; t >= lead; --t)
-        {
-            if (cells[(size_t) t] != tie)
-            {
-                owner = cells[(size_t) t];
-                break;
-            }
-        }
-        if (isEffect (owner))
-            out.push_back ({ 0, lead, owner, true });
-        i = lead; // Ties continuing dry are just empty lane
-    }
-
-    while (i < n)
-    {
-        if (! isEffect (cells[(size_t) i]))
-        {
-            ++i; // dry, or an orphan Tie
-            continue;
-        }
-        Region r { i, 1, cells[(size_t) i], false };
-        while (r.end() < n && cells[(size_t) r.end()] == tie)
-            ++r.length;
-        out.push_back (r);
-        i = r.end();
-    }
+    for (const auto& r : glitch::regionsFromCells (cells, wrapLength))
+        out.push_back ({ r.start / T, r.length / T, (int) r.effect, r.continuation });
     return out;
 }
 
 Cells cellsFrom (const std::vector<Region>& regions, size_t size)
 {
-    Cells c (size, 0);
-    const int n = (int) size;
+    constexpr int T = glitch::ticksPerSixteenth;
+    glitch::RegionList ticks;
+    ticks.reserve (regions.size());
     for (const auto& r : regions)
-    {
-        if (r.start < 0 || r.start >= n)
-            continue;
-        c[(size_t) r.start] = r.continuation ? tie : r.effect;
-        for (int k = r.start + 1; k < r.end() && k < n; ++k)
-            c[(size_t) k] = tie;
-    }
-    return c;
+        if (r.length > 0 && isEffect (r.effect))
+            ticks.push_back ({ r.start * T, r.length * T, (std::int8_t) r.effect, r.continuation });
+    return glitch::cellsFromRegions (ticks, size);
 }
 
 int regionAt (const std::vector<Region>& regions, int cell)
@@ -476,21 +439,6 @@ GlitchTimeline::GlitchTimeline (OpenGlitchAudioProcessor& proc)
     : processor (proc)
 {
     auto& state = proc.apvts;
-    for (int i = 0; i < OpenGlitchAudioProcessor::maxLoopSteps; ++i)
-    {
-        auto* param = state.getParameter ("step_" + juce::String (i + 1));
-        jassert (param != nullptr);
-        attachments.push_back (std::make_unique<juce::ParameterAttachment> (
-            *param,
-            [this, i] (float v)
-            {
-                loopCells[(size_t) i] = (int) std::lround (v);
-                if (! songMode)
-                    rebuildRegions();
-            }));
-        attachments.back()->sendInitialUpdate();
-    }
-
     if (auto* lengthParam = state.getParameter ("seq_length"))
     {
         lengthAttachment = std::make_unique<juce::ParameterAttachment> (
@@ -504,7 +452,7 @@ GlitchTimeline::GlitchTimeline (OpenGlitchAudioProcessor& proc)
         lengthAttachment->sendInitialUpdate();
     }
 
-    syncSongFromProcessor();
+    syncFromProcessor();
     zoomBars = proc.getTimelineZoom();
     follow = proc.getTimelineFollow();
     scrollBar = proc.getTimelineScroll();
@@ -533,16 +481,15 @@ void GlitchTimeline::rebuildRegions()
     repaint();
 }
 
-void GlitchTimeline::syncSongFromProcessor()
+void GlitchTimeline::syncFromProcessor()
 {
-    const int version = processor.getSongVersion();
-    if (version == syncedSongVersion)
+    const int version = processor.getRegionsVersion();
+    if (version == syncedVersion)
         return;
-    for (int c = 0; c < OpenGlitchAudioProcessor::songCells; ++c)
-        songCells[(size_t) c] = processor.getSongCell (c);
-    syncedSongVersion = version;
-    if (songMode)
-        rebuildRegions();
+    songCells = processor.getSongCells();
+    loopCells = processor.getLoopCells();
+    syncedVersion = version;
+    rebuildRegions();
 }
 
 // --- view ------------------------------------------------------------------
@@ -694,19 +641,14 @@ void GlitchTimeline::commit (const timeline::Cells& next)
         {
             processor.writeSongCells (first, timeline::Cells (next.begin() + first, next.begin() + last + 1));
             std::copy (next.begin() + first, next.begin() + last + 1, songCells.begin() + first);
-            syncedSongVersion = processor.getSongVersion();
+            syncedVersion = processor.getRegionsVersion();
         }
     }
-    else
+    else if (next != loopCells)
     {
-        for (size_t i = 0; i < next.size() && i < attachments.size(); ++i)
-        {
-            if (next[i] != loopCells[i])
-            {
-                loopCells[i] = next[i];
-                attachments[i]->setValueAsCompleteGesture ((float) next[i]);
-            }
-        }
+        processor.setLoopCells (next);
+        loopCells = next;
+        syncedVersion = processor.getRegionsVersion();
     }
     rebuildRegions();
 }
@@ -774,7 +716,7 @@ void GlitchTimeline::clearAll()
     if (songMode)
     {
         processor.clearSongBars (scrollBar, zoomBars);
-        syncSongFromProcessor();
+        syncFromProcessor();
     }
     else
     {
@@ -788,7 +730,7 @@ void GlitchTimeline::diceVisible()
     if (! songMode)
         return;
     processor.randomizeSongBars (scrollBar, zoomBars);
-    syncSongFromProcessor();
+    syncFromProcessor();
 }
 
 void GlitchTimeline::showRegionMenu (int regionCell)
@@ -1100,7 +1042,7 @@ juce::String GlitchTimeline::getTooltip()
 void GlitchTimeline::refresh()
 {
     if (drag == Drag::none)
-        syncSongFromProcessor(); // DICE, CLEAR, session loads
+        syncFromProcessor(); // DICE, CLEAR, templates, pattern switches, session loads
 
     // View settings can change from the sequencer bar.
     zoomBars = processor.getTimelineZoom();

@@ -6,11 +6,13 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <vector>
 
 #include "Heavy_OpenGlitch.h"
 #include "LfoEngine.h"
+#include "Regions.h"
 
 class OpenGlitchAudioProcessor : public juce::AudioProcessor,
                                  private juce::AudioProcessorValueTreeState::Listener,
@@ -65,27 +67,41 @@ public:
     float getOutputPeak (int index) const noexcept { return outputPeaks[(size_t) index & 255]; }
     int getOutputPeakIndex() const noexcept { return outputPeakIndex.load (std::memory_order_relaxed); }
 
-    // Sequencer modes. Loop repeats the pattern (up to 4 bars); Song plays a
-    // song-long grid of 16ths where every placed effect sounds exactly once,
-    // at its own spot. The mode is the automatable "seq_mode" parameter.
+    // Sequencer modes. Loop repeats the pattern (up to 4 bars); Song plays the
+    // whole song, where every placed effect sounds exactly once, at its own
+    // spot. The mode is the automatable "seq_mode" parameter.
     static constexpr int maxLoopSteps = 64;                   // 4 bars of 16ths
     static constexpr int maxSongBars = 1024;                  // ~34 min at 120 BPM
     static constexpr int songCells = maxSongBars * 16;
-    static constexpr int tieValue = 10;
+    static constexpr int tieValue = glitch::tieValue;
+    static constexpr std::int32_t loopTickLimit = maxLoopSteps * glitch::ticksPerSixteenth;
+    static constexpr std::int32_t songTickLimit = songCells * glitch::ticksPerSixteenth;
     bool isSongMode() const noexcept { return modeRaw->load (std::memory_order_relaxed) >= 0.5f; }
 
-    // Song grid (cell = one song 16th; values as the step parameters: 0 dry,
-    // 1..9 effect, 10 Tie). The plugin owns it: this array is the only copy,
-    // readable from any thread without locking (the audio thread does), and
-    // written into the saved state only when the host asks for it.
-    int getSongCell (int cell) const noexcept
-    {
-        return (cell >= 0 && cell < songCells) ? (int) song[(size_t) cell].load (std::memory_order_relaxed) : 0;
-    }
+    // The arrangement: regions (an effect from a start to an end, in ticks;
+    // see Regions.h). The song holds one list; Loop mode plays the active
+    // pattern bank's list. The plugin owns them: these lists are the master
+    // copies, the audio thread plays snapshots of them, and they go into the
+    // saved state only when the host asks for it. Call from the message
+    // thread (any thread is safe, but edits from two at once race each other).
+    glitch::RegionList getSongRegions() const;
+    void setSongRegions (glitch::RegionList regions);
+    glitch::RegionList getLoopRegions() const; // the active pattern
+    void setLoopRegions (glitch::RegionList regions);
+    // Bumped by every change to either list (edits, DICE, CLEAR, pattern
+    // switches, session loads), so the editor knows when to re-read.
+    int getRegionsVersion() const noexcept { return regionsVersion.load (std::memory_order_relaxed); }
+
+    // The same arrangement seen as 16th cells (0 dry, 1..9 trigger, 10 Tie),
+    // which is how the timeline edits it for now. Song cells are absolute
+    // song 16ths; loop cells are the active pattern's 64 steps.
+    int getSongCell (int cell) const;
+    std::vector<int> getSongCells() const; // all songCells of them
     void writeSongCells (int firstCell, const std::vector<int>& values);
     void clearSongBars (int firstBar, int numBars);
     void randomizeSongBars (int firstBar, int numBars); // the DICE button in Song mode
-    int getSongVersion() const noexcept { return songVersion.load (std::memory_order_relaxed); }
+    std::vector<int> getLoopCells() const;              // maxLoopSteps of them
+    void setLoopCells (const std::vector<int>& cells);
     // Song length in bars: the timeline's scroll range. Hosts don't report the
     // length of a project, so it is a setting that grows as playback passes it.
     int getSongBars() const noexcept { return songBars.load (std::memory_order_relaxed); }
@@ -126,9 +142,9 @@ public:
     // transport is stopped (the standalone clock always runs).
     double getSongSixteenth() const noexcept { return songSixteenth.load (std::memory_order_relaxed); }
 
-    // Pattern system: 16 banks stored in the APVTS state tree. The step
-    // and length parameters always hold the *active* pattern; edits are
-    // recorded into the selected slot, switching loads another slot.
+    // Pattern system: 16 banks of loop regions plus a length each. Edits go
+    // straight into the active bank; the length parameter mirrors the active
+    // bank's length; switching loads another bank.
     static constexpr int numPatterns = 16;
     int getActivePattern() const noexcept { return activeSlot; }
     void copyActivePatternTo (int slot); // message thread only (shift-click in the UI)
@@ -162,29 +178,33 @@ private:
     // Pattern storage
     void parameterChanged (const juce::String& parameterID, float newValue) override;
     void handleAsyncUpdate() override;
-    juce::ValueTree patternsTree();
-    void storePattern (int slot);
+    void storePatternLength (int slot);
     void loadPattern (int slot);
 
     juce::AudioParameterChoice* patternParam = nullptr;
-    std::array<juce::RangedAudioParameter*, maxLoopSteps> stepParams {};
-    std::array<std::atomic<float>*, maxLoopSteps> stepRaw {};
     std::atomic<float>* modeRaw = nullptr;
-    int stepValue (int step) const noexcept
-    {
-        return (int) std::lround (stepRaw[(size_t) step]->load (std::memory_order_relaxed));
-    }
 
     // Saved state. Hosts may save or load from any thread, including while
-    // the editor is changing things, so every write into apvts.state by this
-    // plugin, and the save and load themselves, hold stateLock. (The audio
-    // thread never takes it.) Song cells and view settings live outside the
-    // tree and are only written into it, in the same format, at save time.
-    juce::CriticalSection stateLock;
-    juce::ValueTree songToTree() const;              // the song as a SONG node
-    void loadSongFrom (const juce::ValueTree& node); // and back
-    std::unique_ptr<std::atomic<std::int8_t>[]> song;
-    std::atomic<int> songVersion { 0 };
+    // the editor is changing things, so the region lists, the pattern banks,
+    // and the save and load themselves are guarded by stateLock. The audio
+    // thread never takes it: it reads the snapshots below.
+    mutable juce::CriticalSection stateLock;
+    juce::ValueTree songToTree() const;     // the song as a SONG node
+    juce::ValueTree patternsToTree() const; // the banks as a PATTERNS node
+    void loadArrangementFrom (juce::ValueTree& state); // SONG, PATTERNS, and older forms; strips them from state
+    void publishSong();                     // under stateLock
+    void publishLoop();                     // under stateLock
+    glitch::RegionList songRegions;                                    // guarded by stateLock
+    std::array<glitch::RegionList, numPatterns> patternRegions;        // guarded by stateLock
+    std::array<int, numPatterns> patternLengths {};                    // guarded by stateLock
+
+    // Snapshots for the audio thread: written (under stateLock) on every
+    // change, acquired once per block.
+    using SongSnapshot = glitch::RegionSnapshot<songCells>;
+    using LoopSnapshot = glitch::RegionSnapshot<maxLoopSteps * 4>;
+    glitch::TripleBuffer<SongSnapshot> songBuffer;
+    glitch::TripleBuffer<LoopSnapshot> loopBuffer;
+    std::atomic<int> regionsVersion { 0 };
     std::atomic<int> songBars { 32 }, timelineZoom { 1 }, timelineScroll { 0 };
     std::atomic<bool> timelineFollow { true };
     std::atomic<double> editorScale { 1.0 };
@@ -201,6 +221,7 @@ private:
     void pushChangedParameters();
     void pushTransport (int numSamples);
     void sendTick (int stepIndex, double delayMs);
+    void resetScheduler() noexcept;
 
     struct HeavyContextDeleter
     {
@@ -252,8 +273,8 @@ private:
     std::atomic<float>* sweepRaw[9][2] = {};  // [effect][shape, amount]
     std::atomic<float>* masterSweepRaw[2] = {};
     std::atomic<float>* masterVolumeRaw = nullptr;
-    long long sweepSpanStartG = 0;
-    int sweepSpanLength = 1;
+    double sweepSpanStart = 0.0;  // song 16th where the sounding span began
+    double sweepSpanLength = 1.0; // its length in 16ths
     double currentSixteenth = 0.0; // continuous 16th position, set per block
     float postSweepFactor = 1.0f, masterSweepFactor = 1.0f;
     float lastAppliedVolume = 1.0f;
@@ -293,7 +314,10 @@ private:
     double lastSentBpm = 0.0;
     bool wasPlaying = false;
     bool lastSongMode = false;
-    long long lastFiredTick = std::numeric_limits<long long>::min();
+    // What the scheduler has sent: the last 16th grid line, and the last
+    // boundary of any kind as a song position in ticks.
+    long long lastFiredGrid = std::numeric_limits<long long>::min();
+    long long lastFiredPos = std::numeric_limits<long long>::min();
 
     std::atomic<int> playheadStep { -1 };
     std::atomic<float> displayBpm { 120.0f };

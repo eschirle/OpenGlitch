@@ -41,10 +41,11 @@ public:
                            juce::Slider::SliderStyle, juce::Slider&) override;
 };
 
-// The timeline's data model. Cells are 16ths holding the step values the
-// engine plays (0 = dry, 1..9 = effect trigger, 10 = Tie); a region is a
-// trigger followed by its Ties. In Loop mode the cells are the step_N
-// parameters, in Song mode the processor's song grid. These pure functions
+// The timeline's editing model. Cells are 16ths holding step values (0 =
+// dry, 1..9 = effect trigger, 10 = Tie); a region is a trigger followed by
+// its Ties. The processor stores the arrangement as regions in ticks (see
+// Regions.h) and hands the timeline the same thing as cells: the active
+// pattern's in Loop mode, the song's in Song mode. These pure functions
 // convert between cells and regions and implement the edits, so gestures are
 // testable without a mouse.
 namespace timeline
@@ -161,7 +162,7 @@ private:
     }
     long long songIndexOf (int cell) const noexcept; // song 16th shown at a cell (ruler, grid)
     void rebuildRegions();
-    void syncSongFromProcessor();
+    void syncFromProcessor(); // re-read both arrangements if the processor's changed
     void userScroll (int bar);
 
     int moveLimit (int length) const noexcept; // last start a moved region may take
@@ -180,9 +181,8 @@ private:
     OpenGlitchAudioProcessor& processor;
     timeline::Cells loopCells = timeline::Cells ((size_t) OpenGlitchAudioProcessor::maxLoopSteps, 0);
     timeline::Cells songCells = timeline::Cells ((size_t) OpenGlitchAudioProcessor::songCells, 0);
-    int syncedSongVersion = -1;
+    int syncedVersion = -1;
     std::vector<timeline::Region> regions; // of the current mode's cells
-    std::vector<std::unique_ptr<juce::ParameterAttachment>> attachments;
     std::unique_ptr<juce::ParameterAttachment> lengthAttachment, modeAttachment;
     bool songMode = false;
     int patternLength = 16;

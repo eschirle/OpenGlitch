@@ -299,6 +299,7 @@ if(OPENGLITCH_BUILD_TESTS)
     target_sources(OpenGlitchTests PRIVATE
         tests/DspEngineTests.cpp
         tests/LfoEngineTests.cpp
+        tests/RegionsTests.cpp
         tests/HostSimTests.cpp
         tests/WrapperTests.cpp
         src/PluginProcessor.cpp

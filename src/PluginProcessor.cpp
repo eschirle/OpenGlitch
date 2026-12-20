@@ -57,21 +57,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::cr
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
 
-    // Index 10 ("Tie") continues the previous step's effect, so an effect can
-    // span multiple steps like the original Glitch's stretched blocks.
     const juce::StringArray effectNames { "Dry", "Tape Stop", "Modulator", "Retrigger", "Shuffler",
-                                          "Reverser", "Crusher", "Gater", "Delay", "Stretcher",
-                                          "Tie" };
-    // The demo pattern from the Pd patch defaults.
-    const int stepDefaults[16] = { 0, 0, 3, 0, 7, 0, 3, 10, 0, 6, 0, 4, 3, 0, 9, 1 };
+                                          "Reverser", "Crusher", "Gater", "Delay", "Stretcher" };
 
+    // The arrangement itself (regions) is plugin state, not parameters: an
+    // event list can't be a fixed set of automatable values.
     auto sequencer = std::make_unique<juce::AudioProcessorParameterGroup> ("sequencer", "Sequencer", "|");
-    // Steps 17-64 came with multi-bar loops (version hint 2 keeps AU
-    // parameter order stable for older sessions).
-    for (int i = 0; i < maxLoopSteps; ++i)
-        sequencer->addChild (std::make_unique<juce::AudioParameterChoice> (
-            juce::ParameterID ("step_" + juce::String (i + 1), i < 16 ? 1 : 2),
-            "Step " + juce::String (i + 1), effectNames, i < 16 ? stepDefaults[i] : 0));
     sequencer->addChild (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID ("seq_mode", 2), "Sequencer Mode", juce::StringArray { "Loop", "Song" }, 0));
     sequencer->addChild (std::make_unique<juce::AudioParameterFloat> (
@@ -235,9 +226,6 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
         scopeIn[(size_t) b].store (0.0f, std::memory_order_relaxed);
         scopeOut[(size_t) b].store (0.0f, std::memory_order_relaxed);
     }
-    song.reset (new std::atomic<std::int8_t>[(size_t) songCells]);
-    for (int c = 0; c < songCells; ++c)
-        song[(size_t) c].store (0, std::memory_order_relaxed);
     songScopeIn.reset (new std::atomic<std::uint8_t>[(size_t) songScopeBins]);
     songScopeOut.reset (new std::atomic<std::uint8_t>[(size_t) songScopeBins]);
     for (int b = 0; b < songScopeBins; ++b)
@@ -250,8 +238,6 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
     jassert (bypassParam != nullptr);
 
     static const char* const linkedIds[] = {
-        "step_1", "step_2", "step_3", "step_4", "step_5", "step_6", "step_7", "step_8",
-        "step_9", "step_10", "step_11", "step_12", "step_13", "step_14", "step_15", "step_16",
         "seq_chaos", "seq_length", "seq_swing", "seq_declick", "seq_stepenv", "seq_seed",
         "fx_tapestop_speed", "fx_mod_freq", "fx_retrigger_rate", "fx_retrigger_pitch",
         "fx_shuffle_range", "fx_rev_left", "fx_rev_right",
@@ -321,76 +307,58 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
     swingRaw = apvts.getRawParameterValue ("seq_swing");
     jassert (patternParam != nullptr && lengthParam != nullptr);
 
-    for (int i = 0; i < maxLoopSteps; ++i)
-    {
-        const auto id = "step_" + juce::String (i + 1);
-        stepParams[(size_t) i] = apvts.getParameter (id);
-        stepRaw[(size_t) i] = apvts.getRawParameterValue (id);
-        apvts.addParameterListener (id, this);
-    }
     modeRaw = apvts.getRawParameterValue ("seq_mode");
     jassert (modeRaw != nullptr);
     apvts.addParameterListener ("seq_length", this);
     apvts.addParameterListener ("pattern_select", this);
 
-    patternsTree(); // seed all 16 banks (bank 1 inherits the demo defaults)
+    // Bank 1 starts with the demo pattern; the rest start empty.
+    static const std::vector<int> demo { 0, 0, 3, 0, 7, 0, 3, 10, 0, 6, 0, 4, 3, 0, 9, 1 };
+    const juce::ScopedLock sl (stateLock);
+    patternLengths.fill (16);
+    patternRegions[0] = glitch::regionsFromCells (demo, 16, true);
+    publishSong();
+    publishLoop();
 }
 
 // ---------------------------------------------------------------------------
 // Pattern system
 // ---------------------------------------------------------------------------
-juce::ValueTree OpenGlitchAudioProcessor::patternsTree()
+juce::ValueTree OpenGlitchAudioProcessor::patternsToTree() const
 {
     const juce::ScopedLock sl (stateLock);
-    auto tree = apvts.state.getOrCreateChildWithName ("PATTERNS", nullptr);
+    juce::ValueTree tree ("PATTERNS");
+    tree.setProperty ("format", 2, nullptr);
     for (int slot = 0; slot < numPatterns; ++slot)
     {
-        if (! tree.getChildWithProperty ("index", slot).isValid())
-        {
-            juce::ValueTree pattern ("PATTERN");
-            pattern.setProperty ("index", slot, nullptr);
-            juce::StringArray steps;
-            for (int i = 0; i < maxLoopSteps; ++i)
-                steps.add (slot == 0 ? juce::String (stepValue (i)) : "0");
-            pattern.setProperty ("steps", steps.joinIntoString (","), nullptr);
-            pattern.setProperty ("length", 16, nullptr);
-            tree.appendChild (pattern, nullptr);
-        }
+        juce::ValueTree pattern ("PATTERN");
+        pattern.setProperty ("index", slot, nullptr);
+        pattern.setProperty ("length", patternLengths[(size_t) slot], nullptr);
+        pattern.setProperty ("regions", glitch::regionsToString (patternRegions[(size_t) slot]), nullptr);
+        tree.appendChild (pattern, nullptr);
     }
     return tree;
 }
 
-void OpenGlitchAudioProcessor::storePattern (int slot)
+void OpenGlitchAudioProcessor::storePatternLength (int slot)
 {
-    juce::StringArray steps;
-    for (int i = 0; i < maxLoopSteps; ++i)
-        steps.add (juce::String (stepValue (i)));
-
     const juce::ScopedLock sl (stateLock);
-    auto pattern = patternsTree().getChildWithProperty ("index", slot);
-    pattern.setProperty ("steps", steps.joinIntoString (","), nullptr);
-    pattern.setProperty ("length", (int) std::lround (lengthRaw->load()), nullptr);
+    if (slot >= 0 && slot < numPatterns)
+        patternLengths[(size_t) slot] = juce::jlimit (1, maxLoopSteps, (int) std::lround (lengthRaw->load()));
 }
 
 void OpenGlitchAudioProcessor::loadPattern (int slot)
 {
-    // Read the bank under the lock, then apply it outside: setting parameters
-    // calls into the host and must not happen while holding stateLock.
-    juce::StringArray steps;
+    // Swap the bank in under the lock, then set the length parameter outside
+    // it: setting parameters calls into the host and must not hold stateLock.
     int length = 16;
     {
         const juce::ScopedLock sl (stateLock);
-        const auto pattern = patternsTree().getChildWithProperty ("index", slot);
-        steps = juce::StringArray::fromTokens (pattern["steps"].toString(), ",", "");
-        length = (int) pattern.getProperty ("length", 16);
+        publishLoop();
+        regionsVersion.fetch_add (1, std::memory_order_relaxed);
+        length = patternLengths[(size_t) juce::jlimit (0, numPatterns - 1, slot)];
     }
-
     const juce::ScopedValueSetter<bool> loading (loadingPattern, true);
-    for (int i = 0; i < maxLoopSteps; ++i) // banks saved before 4-bar loops hold 16: the rest load empty
-    {
-        auto* p = stepParams[(size_t) i];
-        p->setValueNotifyingHost (p->convertTo0to1 ((float) steps[i].getIntValue()));
-    }
     lengthParam->setValueNotifyingHost (lengthParam->convertTo0to1 ((float) length));
 }
 
@@ -459,89 +427,104 @@ void OpenGlitchAudioProcessor::loadTemplate (int templateIndex)
     if (templateIndex < 0 || templateIndex > 3)
         return;
 
-    const juce::ScopedValueSetter<bool> loading (loadingPattern, true);
-    for (int i = 0; i < maxLoopSteps; ++i)
     {
-        auto* p = stepParams[(size_t) i];
-        p->setValueNotifyingHost (p->convertTo0to1 ((float) (i < 16 ? templates[templateIndex][i] : 0)));
+        const juce::ScopedValueSetter<bool> loading (loadingPattern, true);
+        lengthParam->setValueNotifyingHost (lengthParam->convertTo0to1 (16.0f));
     }
-    lengthParam->setValueNotifyingHost (lengthParam->convertTo0to1 (16.0f));
-    storePattern (activeSlot);
+    storePatternLength (activeSlot);
+    setLoopCells (std::vector<int> (std::begin (templates[templateIndex]), std::end (templates[templateIndex])));
 }
 
 void OpenGlitchAudioProcessor::shiftActivePattern (int direction)
 {
     const int length = juce::jlimit (1, maxLoopSteps, (int) std::lround (lengthRaw->load()));
-    std::array<int, maxLoopSteps> values {};
-    for (int i = 0; i < maxLoopSteps; ++i)
-        values[(size_t) i] = stepValue (i);
-
-    const juce::ScopedValueSetter<bool> loading (loadingPattern, true);
+    const auto values = getLoopCells();
+    auto shifted = values;
     for (int i = 0; i < length; ++i)
-    {
-        const int from = ((i - direction) % length + length) % length;
-        auto* p = stepParams[(size_t) i];
-        p->setValueNotifyingHost (p->convertTo0to1 ((float) values[(size_t) from]));
-    }
-    storePattern (activeSlot);
+        shifted[(size_t) i] = values[(size_t) (((i - direction) % length + length) % length)];
+    setLoopCells (shifted);
 }
 
 void OpenGlitchAudioProcessor::randomizeActivePattern()
 {
     auto rng = makeSeededRng (seedRaw, dicePressCount);
-    const juce::ScopedValueSetter<bool> loading (loadingPattern, true);
     // Every bar the pattern reaches into gets rolled.
     const int length = juce::jlimit (1, maxLoopSteps, (int) std::lround (lengthRaw->load()));
-    const auto values = rollSteps (rng, (length + 15) / 16 * 16);
-    for (size_t i = 0; i < values.size(); ++i)
-        stepParams[i]->setValueNotifyingHost (stepParams[i]->convertTo0to1 ((float) values[i]));
-    storePattern (activeSlot);
+    const auto rolled = rollSteps (rng, (length + 15) / 16 * 16);
+    auto cells = getLoopCells();
+    std::copy (rolled.begin(), rolled.end(), cells.begin());
+    setLoopCells (cells);
 }
 
 // ---------------------------------------------------------------------------
-// Song mode storage
+// The arrangement: region lists and their snapshots
 // ---------------------------------------------------------------------------
-juce::ValueTree OpenGlitchAudioProcessor::songToTree() const
+void OpenGlitchAudioProcessor::publishSong()
 {
-    // One property per bar that holds anything, e.g. b12="0,0,3,10,...":
-    // empty bars take no space in the session.
-    juce::ValueTree node ("SONG");
-    node.setProperty ("bars", getSongBars(), nullptr);
-    for (int bar = 0; bar < maxSongBars; ++bar)
-    {
-        bool any = false;
-        for (int k = 0; k < 16 && ! any; ++k)
-            any = getSongCell (bar * 16 + k) != 0;
-        if (! any)
-            continue;
-        juce::StringArray cells;
-        for (int k = 0; k < 16; ++k)
-            cells.add (juce::String (getSongCell (bar * 16 + k)));
-        node.setProperty ("b" + juce::String (bar), cells.joinIntoString (","), nullptr);
-    }
-    return node;
+    songBuffer.back().assign (songRegions);
+    songBuffer.publish();
 }
 
-void OpenGlitchAudioProcessor::loadSongFrom (const juce::ValueTree& node)
+void OpenGlitchAudioProcessor::publishLoop()
 {
-    for (int c = 0; c < songCells; ++c)
-        song[(size_t) c].store (0, std::memory_order_relaxed);
+    loopBuffer.back().assign (patternRegions[(size_t) juce::jlimit (0, numPatterns - 1, activeSlot)]);
+    loopBuffer.publish();
+}
 
-    for (int i = 0; i < node.getNumProperties(); ++i)
-    {
-        const auto name = node.getPropertyName (i).toString();
-        if (! name.startsWithChar ('b') || name == "bars")
-            continue;
-        const int bar = name.substring (1).getIntValue();
-        if (bar < 0 || bar >= maxSongBars)
-            continue;
-        const auto cells = juce::StringArray::fromTokens (node[juce::Identifier (name)].toString(), ",", "");
-        for (int k = 0; k < 16 && k < cells.size(); ++k)
-            song[(size_t) (bar * 16 + k)].store ((std::int8_t) juce::jlimit (0, tieValue, cells[k].getIntValue()),
-                                                 std::memory_order_relaxed);
-    }
-    setSongBars ((int) node.getProperty ("bars", 32));
-    songVersion.fetch_add (1, std::memory_order_relaxed);
+glitch::RegionList OpenGlitchAudioProcessor::getSongRegions() const
+{
+    const juce::ScopedLock sl (stateLock);
+    return songRegions;
+}
+
+void OpenGlitchAudioProcessor::setSongRegions (glitch::RegionList regions)
+{
+    glitch::normalise (regions, songTickLimit);
+    if ((int) regions.size() > SongSnapshot::capacity)
+        regions.resize ((size_t) SongSnapshot::capacity);
+    for (auto& r : regions)
+        r.continuation = false; // the song doesn't wrap
+    const juce::ScopedLock sl (stateLock);
+    songRegions = std::move (regions);
+    publishSong();
+    regionsVersion.fetch_add (1, std::memory_order_relaxed);
+}
+
+glitch::RegionList OpenGlitchAudioProcessor::getLoopRegions() const
+{
+    const juce::ScopedLock sl (stateLock);
+    return patternRegions[(size_t) juce::jlimit (0, numPatterns - 1, activeSlot)];
+}
+
+void OpenGlitchAudioProcessor::setLoopRegions (glitch::RegionList regions)
+{
+    glitch::normalise (regions, loopTickLimit);
+    if ((int) regions.size() > LoopSnapshot::capacity)
+        regions.resize ((size_t) LoopSnapshot::capacity);
+    for (size_t i = 0; i < regions.size(); ++i)
+        regions[i].continuation = regions[i].continuation && i == 0 && regions[i].start == 0;
+    const juce::ScopedLock sl (stateLock);
+    patternRegions[(size_t) juce::jlimit (0, numPatterns - 1, activeSlot)] = std::move (regions);
+    publishLoop();
+    regionsVersion.fetch_add (1, std::memory_order_relaxed);
+}
+
+int OpenGlitchAudioProcessor::getSongCell (int cell) const
+{
+    if (cell < 0 || cell >= songCells)
+        return 0;
+    const juce::ScopedLock sl (stateLock);
+    const int idx = glitch::regionIndexAt (songRegions, (std::int64_t) cell * glitch::ticksPerSixteenth);
+    if (idx < 0)
+        return 0;
+    const auto& r = songRegions[(size_t) idx];
+    return r.start / glitch::ticksPerSixteenth == cell ? (int) r.effect : tieValue;
+}
+
+std::vector<int> OpenGlitchAudioProcessor::getSongCells() const
+{
+    const juce::ScopedLock sl (stateLock);
+    return glitch::cellsFromRegions (songRegions, (size_t) songCells);
 }
 
 void OpenGlitchAudioProcessor::writeSongCells (int firstCell, const std::vector<int>& values)
@@ -553,10 +536,10 @@ void OpenGlitchAudioProcessor::writeSongCells (int firstCell, const std::vector<
 
     // Under the lock so a save never captures half an edit.
     const juce::ScopedLock sl (stateLock);
+    auto cells = glitch::cellsFromRegions (songRegions, (size_t) songCells);
     for (int c = first; c <= last; ++c)
-        song[(size_t) c].store ((std::int8_t) juce::jlimit (0, tieValue, values[(size_t) (c - firstCell)]),
-                                std::memory_order_relaxed);
-    songVersion.fetch_add (1, std::memory_order_relaxed);
+        cells[(size_t) c] = juce::jlimit (0, tieValue, values[(size_t) (c - firstCell)]);
+    setSongRegions (glitch::regionsFromCells (cells, 0));
 }
 
 void OpenGlitchAudioProcessor::clearSongBars (int firstBar, int numBars)
@@ -573,11 +556,28 @@ void OpenGlitchAudioProcessor::randomizeSongBars (int firstBar, int numBars)
     writeSongCells (firstBar * 16, values);
 }
 
+std::vector<int> OpenGlitchAudioProcessor::getLoopCells() const
+{
+    return glitch::cellsFromRegions (getLoopRegions(), (size_t) maxLoopSteps);
+}
+
+void OpenGlitchAudioProcessor::setLoopCells (const std::vector<int>& cells)
+{
+    auto padded = cells;
+    padded.resize ((size_t) maxLoopSteps, 0);
+    const int length = juce::jlimit (1, maxLoopSteps, (int) std::lround (lengthRaw->load()));
+    setLoopRegions (glitch::regionsFromCells (padded, length, true));
+}
+
 void OpenGlitchAudioProcessor::copyActivePatternTo (int slot)
 {
     if (slot < 0 || slot >= numPatterns)
         return;
-    storePattern (slot);
+    {
+        const juce::ScopedLock sl (stateLock);
+        patternRegions[(size_t) slot] = patternRegions[(size_t) activeSlot];
+        patternLengths[(size_t) slot] = juce::jlimit (1, maxLoopSteps, (int) std::lround (lengthRaw->load()));
+    }
     patternParam->setValueNotifyingHost (patternParam->convertTo0to1 ((float) slot));
 }
 
@@ -588,14 +588,14 @@ void OpenGlitchAudioProcessor::parameterChanged (const juce::String& parameterID
     if (parameterID == "pattern_select")
         patternSelected.store (true);
     else
-        patternEdited.store (true);
+        patternEdited.store (true); // the length: recorded into the active bank
     triggerAsyncUpdate();
 }
 
 void OpenGlitchAudioProcessor::handleAsyncUpdate()
 {
     if (patternEdited.exchange (false))
-        storePattern (activeSlot);
+        storePatternLength (activeSlot);
 
     const int midiSlot = pendingMidiPattern.exchange (-1);
     if (midiSlot >= 0)
@@ -606,7 +606,10 @@ void OpenGlitchAudioProcessor::handleAsyncUpdate()
         const int slot = patternParam->getIndex();
         if (slot != activeSlot)
         {
-            activeSlot = slot;
+            {
+                const juce::ScopedLock sl (stateLock);
+                activeSlot = slot;
+            }
             loadPattern (slot);
         }
     }
@@ -655,7 +658,7 @@ void OpenGlitchAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
     standalonePpq = 0.0;
     lastSentBpm = 0.0;
     wasPlaying = false;
-    lastFiredTick = std::numeric_limits<long long>::min();
+    resetScheduler();
     playheadStep.store (-1, std::memory_order_relaxed);
 
     for (int b = 0; b < loopScopeBins; ++b)
@@ -780,7 +783,7 @@ void OpenGlitchAudioProcessor::updateLfos (int numSamples)
         const double g16 = hosted ? ppq * 4.0 : standalonePpq * 4.0;
         const bool sweeping = playing || ! hosted;
         const double phase = sweepSpanLength > 0
-            ? (g16 - (double) sweepSpanStartG) / (double) sweepSpanLength
+            ? (g16 - sweepSpanStart) / sweepSpanLength
             : 0.0;
         auto factorFor = [&] (std::atomic<float>* shapeRaw, std::atomic<float>* amtRaw)
         {
@@ -867,6 +870,12 @@ void OpenGlitchAudioProcessor::sendTick (int stepIndex, double delayMs)
         diagTickCount.fetch_add (1, std::memory_order_relaxed);
 }
 
+void OpenGlitchAudioProcessor::resetScheduler() noexcept
+{
+    lastFiredGrid = std::numeric_limits<long long>::min();
+    lastFiredPos = std::numeric_limits<long long>::min();
+}
+
 void OpenGlitchAudioProcessor::pushTransport (int numSamples)
 {
     double bpm = 120.0;
@@ -933,6 +942,10 @@ void OpenGlitchAudioProcessor::pushTransport (int numSamples)
             lastSentBpm = bpm;
     }
 
+    // The newest arrangement the editor has published (no locks, no waiting).
+    const auto& songSnap = songBuffer.acquire();
+    const auto& loopSnap = loopBuffer.acquire();
+
     if (playing)
     {
         const double sr = getSampleRate();
@@ -944,79 +957,74 @@ void OpenGlitchAudioProcessor::pushTransport (int numSamples)
         if (songMode != lastSongMode)
         {
             lastSongMode = songMode;
-            lastFiredTick = std::numeric_limits<long long>::min();
+            resetScheduler();
         }
+
+        constexpr long long T = glitch::ticksPerSixteenth;
+        const glitch::Region* regions = songMode ? songSnap.items.data() : loopSnap.items.data();
+        const int regionCount = songMode ? songSnap.count : loopSnap.count;
 
         const double ppqEnd = ppq + (double) numSamples * bpm / (60.0 * sr);
         const auto length = (long long) juce::jlimit (1, maxLoopSteps, (int) std::lround (lengthRaw->load()));
-        const double swingMs = (double) swingRaw->load() * 15000.0 / bpm; // fraction of a 16th
+        const long long loopTicks = length * T;
+        const double swing = (double) swingRaw->load();
+        const double swingMs = swing * 15000.0 / bpm; // fraction of a 16th
         auto stepOf = [length] (long long g) { return (int) (((g % length) + length) % length); };
         auto swingOf = [swingMs] (long long g) { return (g & 1) != 0 ? swingMs : 0.0; };
 
-        // The step value sounding at song 16th g: the loop pattern repeats,
-        // the song grid plays each cell once (dry outside it).
-        auto cellAt = [&] (long long g)
-        {
-            if (songMode)
-                return (g >= 0 && g < songCells) ? (int) song[(size_t) g].load (std::memory_order_relaxed) : 0;
-            return stepValue (stepOf (g));
-        };
+        // Where song 16th g sits in the regions: the loop pattern repeats,
+        // the song plays once (and nothing sounds before its start).
+        auto localTickOf = [&] (long long g) { return songMode ? g * T : (long long) stepOf (g) * T; };
 
-        // Span length at g: 1 + the run of Tie steps following it. Loop spans
-        // stop at the pattern end; song spans may cross bar lines.
-        auto spanAt = [&] (long long g)
-        {
-            int n = 1;
-            if (songMode)
-            {
-                while (n < 1024 && cellAt (g + n) == tieValue)
-                    ++n;
-            }
-            else
-            {
-                const int step = stepOf (g);
-                while (step + n < (int) length && stepValue (step + n) == tieValue)
-                    ++n;
-            }
-            return n;
-        };
+        // A region's end as heard: loop regions stop at the pattern end.
+        auto heardEnd = [&] (const glitch::Region& r) { return songMode ? (long long) r.end() : juce::jmin ((long long) r.end(), loopTicks); };
 
+        // Sends one boundary at local tick t, which is song position `pos`
+        // (in 16ths) and shows as 16th g on the playhead. resuming: playback
+        // starts here (transport start, relocate, loop jump, mode switch).
         static const hv_uint32_t spanHash = hv_stringToHash ("glitch_spansteps");
         static const hv_uint32_t fxHash = hv_stringToHash ("host_fx");
-        auto sendSpanAndTick = [&] (long long g, double delayMs, bool resuming)
+        auto sendBoundary = [&] (long long t, double pos, long long g, double delayMs, bool resuming)
         {
-            int v = cellAt (g);
-            long long trigger = g;
-
-            // Playback that starts inside a region (transport start, relocate,
-            // loop jump) looks back to its trigger, so the effect sounds now
-            // rather than staying dry until the next one.
-            if (resuming && v == tieValue)
+            const int idx = (t >= 0 && (songMode || t < loopTicks)) ? glitch::regionIndexAt (regions, regionCount, t) : -1;
+            int v = 0;
+            double spanEnd = (double) (t + T); // dry runs to the next grid line
+            double triggerPos = pos;
+            if (idx >= 0)
             {
-                const long long earliest = songMode ? 0 : g - stepOf (g); // this pass of the loop
-                long long t = g;
-                for (int guard = 0; t > earliest && cellAt (t) == tieValue && guard < 1024; ++guard)
-                    --t;
-                const int tv = cellAt (t);
-                if (tv >= 1 && tv <= 9)
+                const auto& r = regions[idx];
+                spanEnd = (double) heardEnd (r);
+                if (r.start == t)
+                    v = r.continuation ? tieValue : (int) r.effect;
+                else if (resuming && ! r.continuation)
                 {
-                    v = tv;
-                    trigger = t;
+                    // Playback that starts inside a region engages it now
+                    // rather than staying dry until the next trigger.
+                    v = (int) r.effect;
+                    triggerPos = pos - (double) (t - r.start) / (double) T;
                 }
+                else
+                {
+                    v = tieValue;
+                }
+            }
+            else if (t % T != 0)
+            {
+                // A region ended between grid lines: dry until the next line.
+                spanEnd = (double) ((t / T + 1) * T);
             }
 
             // Scheduled at the same offset as its tick so paired values stay
-            // coherent even with several ticks inside one block.
-            const int fullSpan = spanAt (trigger);
-            const int span = juce::jmax (1, (int) (trigger + fullSpan - g));
-            hv_sendMessageToReceiverV (heavy.get(), spanHash, delayMs, "f", (double) span);
+            // coherent even with several boundaries inside one block.
+            const double span = juce::jmax (1.0 / (double) T, (spanEnd - (double) t) / (double) T);
+            hv_sendMessageToReceiverV (heavy.get(), spanHash, delayMs, "f", span);
 
             // Snap the shared output stage to the firing effect's stored
             // settings (neutral for dry; ties keep the previous settings).
             if (v != tieValue)
             {
-                sweepSpanStartG = trigger;
-                sweepSpanLength = fullSpan;
+                sweepSpanStart = triggerPos;
+                sweepSpanLength = (pos - triggerPos) + span;
                 static const float neutral[5] = { 0.0f, 20000.0f, 0.0f, 1.0f, 1.0f };
                 const int effect = (v >= 1 && v <= 9) ? v : 0;
                 for (int k = 0; k < 5; ++k)
@@ -1043,23 +1051,75 @@ void OpenGlitchAudioProcessor::pushTransport (int numSamples)
             hv_sendMessageToReceiverV (heavy.get(), fxHash, delayMs, "f", (double) v);
             const long long display = songMode ? juce::jmax (0LL, g) : (long long) stepOf (g);
             sendTick ((int) (16 + display), delayMs);
-            lastFiredTick = g;
         };
 
-        // Fire the current 16th immediately after any discontinuity
-        // (transport start, relocate, loop wrap), then schedule every
-        // boundary inside this block at its exact offset (odd 16ths are
-        // pushed late by the swing amount).
+        // Boundaries go out in song order: one already in the past (after a
+        // relocate) never overtakes the swung grid tick sent before it.
+        double lastDelayMs = 0.0;
+        auto fireGrid = [&] (long long g, double delayMs, bool resuming)
+        {
+            lastDelayMs = delayMs;
+            sendBoundary (localTickOf (g), (double) g, g, delayMs, resuming);
+            lastFiredGrid = g;
+            lastFiredPos = g * T;
+        };
+
+        // Region edges strictly between the grid lines of 16th g, in order.
+        auto offGridBoundaries = [&] (long long g, std::array<long long, 8>& out) -> int
+        {
+            const long long a = localTickOf (g), b = a + T;
+            int n = 0;
+            auto add = [&] (long long t)
+            {
+                if (t <= a || t >= b || (! songMode && t >= loopTicks) || n == (int) out.size())
+                    return;
+                if (n > 0 && out[(size_t) n - 1] == t)
+                    return;
+                out[(size_t) n++] = t;
+            };
+            int i = glitch::firstStartingAfter (regions, regionCount, a);
+            if (i > 0 && regions[i - 1].end() > a)
+                --i; // the region sounding at the grid line may end before the next one
+            for (; i < regionCount && regions[i].start < b; ++i)
+            {
+                add (regions[i].start);
+                add (heardEnd (regions[i]));
+            }
+            return n;
+        };
+
+        // Fire the current 16th immediately after any discontinuity, then
+        // every boundary inside this block at its exact offset: grid lines,
+        // and region edges between them (all pushed late by swing).
         const auto g0 = (long long) std::floor (ppq * 4.0);
-        if (g0 != lastFiredTick)
-            sendSpanAndTick (g0, swingOf (g0), g0 != lastFiredTick + 1);
-        for (long long g = g0 + 1; (double) g / 4.0 < ppqEnd; ++g)
-            sendSpanAndTick (g, ((double) g / 4.0 - ppq) * 60000.0 / bpm + swingOf (g), false);
+        if (g0 != lastFiredGrid)
+            fireGrid (g0, swingOf (g0), g0 != lastFiredGrid + 1);
+
+        for (long long g = g0; (double) g / 4.0 < ppqEnd; ++g)
+        {
+            if (g > g0)
+                fireGrid (g, ((double) g / 4.0 - ppq) * 60000.0 / bpm + swingOf (g), false);
+
+            std::array<long long, 8> edges {};
+            const int count = offGridBoundaries (g, edges);
+            const long long a = localTickOf (g);
+            for (int e = 0; e < count; ++e)
+            {
+                const long long songTick = g * T + (edges[(size_t) e] - a);
+                const double pos = (double) songTick / (double) T;
+                if (songTick <= lastFiredPos || pos / 4.0 >= ppqEnd)
+                    continue;
+                const double delayMs = juce::jmax (lastDelayMs, (glitch::swungPosition (pos, swing) - ppq * 4.0) * 15000.0 / bpm);
+                lastDelayMs = delayMs;
+                sendBoundary (edges[(size_t) e], pos, g, delayMs, false);
+                lastFiredPos = songTick;
+            }
+        }
     }
     else if (wasPlaying)
     {
         sendTick (-1, 0.0); // transport stopped: fall back to dry
-        lastFiredTick = std::numeric_limits<long long>::min();
+        resetScheduler();
         playheadStep.store (-1, std::memory_order_relaxed);
     }
 
@@ -1107,7 +1167,7 @@ void OpenGlitchAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         {
             loopPosition = 0.0;
             standalonePpq = 0.0; // restart the bar with the loop so step 1 lands on its downbeat
-            lastFiredTick = std::numeric_limits<long long>::min();
+            resetScheduler();
         }
         if (loopCurrent != nullptr && loopPlaying.load (std::memory_order_relaxed))
             renderLoopInput (buffer, buffer.getNumSamples());
@@ -1347,15 +1407,140 @@ void OpenGlitchAudioProcessor::setCurrentProgram (int)                    {}
 const juce::String OpenGlitchAudioProcessor::getProgramName (int)         { return "Default"; }
 void OpenGlitchAudioProcessor::changeProgramName (int, const juce::String&) {}
 
+// ---------------------------------------------------------------------------
+// Saved state
+// ---------------------------------------------------------------------------
+juce::ValueTree OpenGlitchAudioProcessor::songToTree() const
+{
+    const juce::ScopedLock sl (stateLock);
+    juce::ValueTree node ("SONG");
+    node.setProperty ("format", 2, nullptr);
+    node.setProperty ("bars", getSongBars(), nullptr);
+    node.setProperty ("regions", glitch::regionsToString (songRegions), nullptr);
+    return node;
+}
+
+void OpenGlitchAudioProcessor::loadArrangementFrom (juce::ValueTree& state)
+{
+    auto paramValue = [&state] (const juce::String& id, float fallback)
+    {
+        const auto p = state.getChildWithProperty ("id", id);
+        return p.isValid() ? (float) p.getProperty ("value", fallback) : fallback;
+    };
+    const int slot = juce::jlimit (0, numPatterns - 1, (int) std::lround (paramValue ("pattern_select", 0.0f)));
+    const int activeLength = juce::jlimit (1, maxLoopSteps, (int) std::lround (paramValue ("seq_length", 16.0f)));
+
+    // The song: regions, or (older sessions) one "b<bar>" list of 16th cells
+    // per bar that held anything. No SONG at all means an empty song.
+    glitch::RegionList song;
+    int bars = 32;
+    if (const auto node = state.getChildWithName ("SONG"); node.isValid())
+    {
+        bars = (int) node.getProperty ("bars", 32);
+        if (node.hasProperty ("regions"))
+        {
+            song = glitch::regionsFromString (node["regions"].toString(), songTickLimit);
+        }
+        else
+        {
+            std::vector<int> cells ((size_t) songCells, 0);
+            for (int i = 0; i < node.getNumProperties(); ++i)
+            {
+                const auto name = node.getPropertyName (i).toString();
+                if (! name.startsWithChar ('b') || name == "bars")
+                    continue;
+                const int bar = name.substring (1).getIntValue();
+                if (bar < 0 || bar >= maxSongBars)
+                    continue;
+                const auto values = juce::StringArray::fromTokens (node[juce::Identifier (name)].toString(), ",", "");
+                for (int k = 0; k < 16 && k < values.size(); ++k)
+                    cells[(size_t) (bar * 16 + k)] = juce::jlimit (0, tieValue, values[k].getIntValue());
+            }
+            song = glitch::regionsFromCells (cells, 0);
+        }
+        state.removeChild (node, nullptr);
+    }
+
+    // Pattern banks: regions, or (older sessions) a "steps" list of cells.
+    std::array<glitch::RegionList, numPatterns> banks;
+    std::array<int, numPatterns> lengths;
+    lengths.fill (16);
+    if (const auto node = state.getChildWithName ("PATTERNS"); node.isValid())
+    {
+        for (const auto& pattern : node)
+        {
+            const int index = (int) pattern.getProperty ("index", -1);
+            if (index < 0 || index >= numPatterns)
+                continue;
+            const int length = juce::jlimit (1, maxLoopSteps, (int) pattern.getProperty ("length", 16));
+            lengths[(size_t) index] = length;
+            if (pattern.hasProperty ("regions"))
+            {
+                banks[(size_t) index] = glitch::regionsFromString (pattern["regions"].toString(), loopTickLimit);
+            }
+            else
+            {
+                std::vector<int> cells ((size_t) maxLoopSteps, 0);
+                const auto values = juce::StringArray::fromTokens (pattern["steps"].toString(), ",", "");
+                for (int k = 0; k < maxLoopSteps && k < values.size(); ++k)
+                    cells[(size_t) k] = juce::jlimit (0, tieValue, values[k].getIntValue());
+                banks[(size_t) index] = glitch::regionsFromCells (cells, length, true);
+            }
+        }
+        state.removeChild (node, nullptr);
+    }
+
+    // Sessions from before regions kept the playing pattern in step_N
+    // parameters: they win for the active bank, as they were what played.
+    std::vector<int> steps ((size_t) maxLoopSteps, 0);
+    bool hadSteps = false;
+    for (int i = state.getNumChildren(); --i >= 0;)
+    {
+        const auto child = state.getChild (i);
+        const auto id = child["id"].toString();
+        if (! child.hasType ("PARAM") || ! id.startsWith ("step_"))
+            continue;
+        const int n = id.substring (5).getIntValue();
+        if (n >= 1 && n <= maxLoopSteps)
+            steps[(size_t) n - 1] = juce::jlimit (0, tieValue, (int) std::lround ((float) child.getProperty ("value", 0.0f)));
+        hadSteps = true;
+        state.removeChild (i, nullptr);
+    }
+    if (hadSteps)
+    {
+        banks[(size_t) slot] = glitch::regionsFromCells (steps, activeLength, true);
+        lengths[(size_t) slot] = activeLength;
+    }
+
+    for (auto& bank : banks)
+        if ((int) bank.size() > LoopSnapshot::capacity)
+            bank.resize ((size_t) LoopSnapshot::capacity);
+    if ((int) song.size() > SongSnapshot::capacity)
+        song.resize ((size_t) SongSnapshot::capacity);
+    for (auto& r : song)
+        r.continuation = false;
+
+    const juce::ScopedLock sl (stateLock);
+    songRegions = std::move (song);
+    patternRegions = std::move (banks);
+    patternLengths = lengths;
+    activeSlot = slot;
+    setSongBars (bars);
+    publishSong();
+    publishLoop();
+    regionsVersion.fetch_add (1, std::memory_order_relaxed);
+}
+
 void OpenGlitchAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     // Hosts may call this from any thread, mid-edit: hold the lock every
-    // write into the state takes, so the snapshot is never half-changed.
+    // change to the arrangement takes, so the snapshot is never half-changed.
     std::unique_ptr<juce::XmlElement> xml;
     {
         const juce::ScopedLock sl (stateLock);
         auto state = apvts.copyState();
         state.appendChild (songToTree(), nullptr);
+        state.appendChild (patternsToTree(), nullptr);
         state.setProperty ("tl_zoom", getTimelineZoom(), nullptr);
         state.setProperty ("tl_follow", getTimelineFollow(), nullptr);
         state.setProperty ("tl_scroll", getTimelineScroll(), nullptr);
@@ -1375,11 +1560,9 @@ void OpenGlitchAudioProcessor::setStateInformation (const void* data, int sizeIn
             const juce::ScopedLock sl (stateLock);
             auto state = juce::ValueTree::fromXml (*xml);
 
-            // The plugin keeps the song and view settings itself: take them
-            // out of the tree before handing the rest to the parameters.
-            const auto songNode = state.getChildWithName ("SONG");
-            loadSongFrom (songNode); // an invalid node (older session) clears the song
-            state.removeChild (songNode, nullptr);
+            // The plugin keeps the arrangement and view settings itself: take
+            // them out of the tree before handing the rest to the parameters.
+            loadArrangementFrom (state);
             setTimelineZoom ((int) state.getProperty ("tl_zoom", 1));
             setTimelineFollow ((bool) state.getProperty ("tl_follow", true));
             setTimelineScroll ((int) state.getProperty ("tl_scroll", 0));
@@ -1388,8 +1571,9 @@ void OpenGlitchAudioProcessor::setStateInformation (const void* data, int sizeIn
                 state.removeProperty (id, nullptr);
 
             apvts.replaceState (state);
-            patternsTree(); // migrate pre-pattern states
             activeSlot = patternParam->getIndex();
+            patternLengths[(size_t) activeSlot] = juce::jlimit (1, maxLoopSteps, (int) std::lround (lengthRaw->load()));
+            publishLoop();
         }
     }
 }

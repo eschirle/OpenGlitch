@@ -76,8 +76,9 @@ int main (int argc, char** argv)
     if (auto length = option ("--length"); length.isNotEmpty())
     {
         const auto second = cellsOf ({ { 0, 4, 9 }, { 6, 2, 5 }, { 10, 1, 3 }, { 11, 1, 3 }, { 12, 4, 1 } }, 16);
-        for (int i = 0; i < 16; ++i)
-            setParam (("step_" + juce::String (17 + i)).toRawUTF8(), (float) second[(size_t) i]);
+        auto cells = processor.getLoopCells();
+        std::copy (second.begin(), second.end(), cells.begin() + 16);
+        processor.setLoopCells (cells);
         setParam ("seq_length", (float) length.getIntValue());
     }
 
