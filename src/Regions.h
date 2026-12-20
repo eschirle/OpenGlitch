@@ -278,6 +278,48 @@ inline const char* snapName (Snap s) noexcept
     return s == Snap::thirtySecond ? "1/32" : s == Snap::sixteenthTriplet ? "1/16T" : "1/16";
 }
 
+// --- meter ------------------------------------------------------------------------
+// One time signature for the whole session. Playback runs on 16ths counted
+// from the song start whatever the meter, so the meter only groups them into
+// bars and beats: the timeline's ruler, zoom and scrolling, Song mode's bar
+// edits, and the "bar" LFO rates. Denominators 2, 4, 8 and 16; a bar holds
+// 1-64 16ths.
+struct Meter
+{
+    int numerator = 4, denominator = 4;
+
+    bool operator== (const Meter& o) const noexcept { return numerator == o.numerator && denominator == o.denominator; }
+    bool operator!= (const Meter& o) const noexcept { return ! operator== (o); }
+
+    int sixteenthsPerBar() const noexcept { return numerator * 16 / denominator; }
+    // Beats as players count them: compound meters (6/8, 9/8, 12/8, ...) in
+    // dotted beats, everything else in denominator notes.
+    int sixteenthsPerBeat() const noexcept
+    {
+        const int note = 16 / denominator;
+        return denominator >= 8 && numerator > 3 && numerator % 3 == 0 ? note * 3 : note;
+    }
+    juce::String toString() const { return juce::String (numerator) + "/" + juce::String (denominator); }
+};
+
+inline bool isSupported (Meter m) noexcept
+{
+    const bool denominatorOk = m.denominator == 2 || m.denominator == 4 || m.denominator == 8 || m.denominator == 16;
+    return denominatorOk && m.numerator >= 1 && m.sixteenthsPerBar() <= 64;
+}
+
+// A meter in one int, for atomics (0 = none).
+inline int packMeter (Meter m) noexcept { return m.numerator * 100 + m.denominator; }
+inline Meter unpackMeter (int packed) noexcept { return { packed / 100, packed % 100 }; }
+
+// "7/8" -> 7/8; anything unsupported gives the fallback.
+inline Meter meterFromString (const juce::String& text, Meter fallback)
+{
+    const Meter m { text.upToFirstOccurrenceOf ("/", false, false).getIntValue(),
+                    text.fromFirstOccurrenceOf ("/", false, false).getIntValue() };
+    return isSupported (m) ? m : fallback;
+}
+
 // --- how long a region can be -------------------------------------------------
 // Effects that play back recent audio read it from a 10 s capture (9.9 s
 // usable). How far back they reach grows with the region, so each has a

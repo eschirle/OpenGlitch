@@ -139,3 +139,30 @@ TEST_CASE ("regions: the triple buffer hands over whole lists, never torn", "[re
     REQUIRE (reads.load() > 0);
     REQUIRE (buffer.acquire().count == 20000 % 64); // the reader ends on the newest
 }
+
+TEST_CASE ("meter: bars and beats in 16ths", "[regions][meter]")
+{
+    using glitch::Meter;
+    REQUIRE (Meter {}.sixteenthsPerBar() == 16);
+    REQUIRE (Meter {}.sixteenthsPerBeat() == 4);
+    REQUIRE (Meter { 3, 4 }.sixteenthsPerBar() == 12);
+    REQUIRE (Meter { 7, 8 }.sixteenthsPerBar() == 14);
+    REQUIRE (Meter { 7, 8 }.sixteenthsPerBeat() == 2);   // counted in 8ths
+    REQUIRE (Meter { 6, 8 }.sixteenthsPerBeat() == 6);   // compound: dotted quarters
+    REQUIRE (Meter { 12, 8 }.sixteenthsPerBeat() == 6);
+    REQUIRE (Meter { 3, 8 }.sixteenthsPerBeat() == 2);   // three 8ths, not one dotted beat
+    REQUIRE (Meter { 2, 2 }.sixteenthsPerBeat() == 8);
+    REQUIRE (Meter { 5, 16 }.sixteenthsPerBar() == 5);
+
+    REQUIRE (glitch::isSupported ({ 4, 4 }));
+    REQUIRE (glitch::isSupported ({ 32, 8 }));           // 64 16ths: the longest bar
+    REQUIRE_FALSE (glitch::isSupported ({ 33, 8 }));
+    REQUIRE_FALSE (glitch::isSupported ({ 7, 32 }));
+    REQUIRE_FALSE (glitch::isSupported ({ 0, 4 }));
+    REQUIRE_FALSE (glitch::isSupported ({ 3, 3 }));
+
+    REQUIRE (glitch::unpackMeter (glitch::packMeter ({ 12, 8 })) == Meter { 12, 8 });
+    REQUIRE (glitch::meterFromString ("7/8", {}) == Meter { 7, 8 });
+    REQUIRE (glitch::meterFromString (Meter { 5, 4 }.toString(), {}) == Meter { 5, 4 });
+    REQUIRE (glitch::meterFromString ("junk", { 3, 4 }) == Meter { 3, 4 });
+}

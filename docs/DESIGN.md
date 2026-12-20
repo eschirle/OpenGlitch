@@ -85,14 +85,25 @@ Seed making rolls reproducible and advancing per press. The Delay's bus
 input (not its wet output) is gated, so its tail rings out past the step.
 
 **Modes:** `seq_mode` (automatable) picks **Loop** or **Song**. Loop plays
-the pattern on repeat. Song plays a song-long region list (up to 1024
-bars, 4/4 assumed) where each region sounds once, at its own song position;
+the pattern on repeat. Song plays a song-long region list (16,384 16ths, about 34 minutes at
+120 BPM: 1024 bars of 4/4) where each region sounds once, at its own song position;
 gaps are dry and regions may cross bar lines. Song and pattern regions live
 in the plugin state (`SONG` and `PATTERNS` children holding
 `start:length:effect` strings), not in parameters, so individual steps are
 not automatable. Hosts
 don't report a project's length, so the song length in bars is a setting
 that also grows when playback runs past it.
+
+**Meter:** one time signature for the session, used by both modes. It is
+the DAW's when the host reports one the timeline can show (denominators 2,
+4, 8 or 16, bars up to 64 16ths); otherwise the manual meter from the
+METER menu, which is saved with the session. Playback counts 16ths from
+the song start in any meter, so the meter only groups them: the ruler's
+bars and beats (compound meters such as 6/8 count dotted beats), Song
+mode's zoom, scrolling, song length and bar-wide DICE/CLEAR, Loop mode's
+zoom to whole bars, and the "bar" LFO and Mod Sync rates. Bars are counted
+from the song start with the current meter; meter changes inside a DAW
+project aren't followed bar by bar.
 
 **Patterns (Loop mode):** 16 banks, per-pattern length (1–64 steps, so up
 to 4 bars) for odd meters and polymeter, and MIDI notes 36–51 (C1–D#2)
@@ -144,7 +155,7 @@ strategy.
 
 The pattern is edited on a timeline (`GlitchTimeline`): a palette of the nine
 effects above one lane, under a ruler labelled with song positions
-(bar.beat) and, where there is room, the time in seconds. The SNAP menu
+(bar.beat in the session meter) and, where there is room, the time in seconds. The SNAP menu
 picks the grid edits snap to: 1/16, 1/32 or 1/16 triplet. While drawing or
 resizing, a tag shows the region's length as a note value and in ms
 (e.g. "3/32 · 94 ms"). In Loop mode the lane spans the pattern,

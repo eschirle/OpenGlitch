@@ -82,8 +82,9 @@ namespace timeline
     std::int32_t snapDown (double tick, int snapTicks);
     std::int32_t snapNearest (double tick, int snapTicks);
 
-    // A length as music and time, e.g. "3/32 · 94 ms" (a whole note is 1/1).
-    juce::String lengthLabel (std::int32_t ticks, double bpm);
+    // A length as music and time, e.g. "3/32 · 94 ms": whole bars of the
+    // meter, then the rest as a fraction of a whole note ("1 bar + 1/8").
+    juce::String lengthLabel (std::int32_t ticks, double bpm, int sixteenthsPerBar = 16);
 } // namespace timeline
 
 // The glitch timeline. A palette of the nine effects sits above one lane,
@@ -153,6 +154,7 @@ public:
     juce::Rectangle<float> paletteBounds() const;
     juce::Rectangle<float> chipBounds (int effect) const;
     juce::Rectangle<float> snapBounds() const;
+    juce::Rectangle<float> meterBounds() const;
     juce::Rectangle<float> rulerBounds() const;
     juce::Rectangle<float> laneBounds() const;
     juce::Rectangle<float> overviewBounds() const; // Song mode only
@@ -186,6 +188,7 @@ private:
     void commit (const timeline::Regions& next);
     void showRegionMenu (int regionTick);
     void showSnapMenu();
+    void showMeterMenu();
     void paintPalette (juce::Graphics&);
     void paintRuler (juce::Graphics&, double playCell);
     void paintLane (juce::Graphics&, double playCell);
@@ -199,6 +202,8 @@ private:
     bool songMode = false;
     int patternLength = 16;
     glitch::Snap snap = glitch::Snap::sixteenth;
+    glitch::Meter meter;                   // the processor's, read every frame
+    int barLen = 16, beatLen = 4;          // 16ths per bar / beat in that meter
     double swing = 0.0;
     std::atomic<float>* swingRaw = nullptr;
 
@@ -263,7 +268,7 @@ private:
     std::unique_ptr<juce::ParameterAttachment> patternAttachment, modeAttachment;
     int activeSlot = 0;
     bool songMode = false, follow = true;
-    int zoom = 1, scroll = 0, bars = 32;
+    int zoom = 1, scroll = 0, bars = 32, maxBars = 1024;
     juce::Slider lengthSlider, swingSlider, barsSlider;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> lengthAttachment,
         swingAttachment;

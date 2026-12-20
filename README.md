@@ -22,7 +22,9 @@ illformed. Under the hood the DSP is a Pure Data patch compiled to C++ with
   reverser that flips a whole bar), drag it to move it. Regions snap to
   1/16, 1/32 or 1/16-triplet lines, follow swing, and show their length in
   notes and milliseconds while you drag
-- Two modes: **Loop** repeats a pattern of up to 4 bars; **Song** gives every
+- Bars and beats follow the DAW's time signature (or a meter you pick when
+  the DAW doesn't report one), including the bar-synced LFO rates
+- Two modes: **Loop** repeats a pattern of up to 64 16ths; **Song** gives every
   bar of the track its own glitches, so an effect you place on beat 3 of
   bar 1 plays there once and never repeats. Song mode scrolls (1, 2 or 4
   bars on screen) and can follow the playhead; the mode is automatable

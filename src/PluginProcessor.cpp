@@ -457,7 +457,8 @@ void OpenGlitchAudioProcessor::randomizeActivePattern()
     auto rng = makeSeededRng (seedRaw, dicePressCount);
     // Every bar the pattern reaches into gets rolled; the rest stays.
     const int length = juce::jlimit (1, maxLoopSteps, (int) std::lround (lengthRaw->load()));
-    const int steps = (length + 15) / 16 * 16;
+    const int bar = getSixteenthsPerBar();
+    const int steps = juce::jmin (maxLoopSteps, (length + bar - 1) / bar * bar);
     auto regions = getLoopRegions();
     glitch::replaceRange (regions, 0, steps * glitch::ticksPerSixteenth,
                           glitch::regionsFromCells (rollSteps (rng, steps), length, true));
@@ -568,16 +569,30 @@ void OpenGlitchAudioProcessor::writeSongCells (int firstCell, const std::vector<
 
 void OpenGlitchAudioProcessor::clearSongBars (int firstBar, int numBars)
 {
-    writeSongCells (firstBar * 16, std::vector<int> ((size_t) juce::jmax (0, numBars) * 16, 0));
+    const int bar = getSixteenthsPerBar();
+    writeSongCells (firstBar * bar, std::vector<int> ((size_t) (juce::jmax (0, numBars) * bar), 0));
 }
 
 void OpenGlitchAudioProcessor::randomizeSongBars (int firstBar, int numBars)
 {
     auto rng = makeSeededRng (seedRaw, dicePressCount);
-    auto values = rollSteps (rng, juce::jmax (0, numBars) * 16);
+    const int bar = getSixteenthsPerBar();
+    auto values = rollSteps (rng, juce::jmax (0, numBars) * bar);
     if (! values.empty() && values.front() == tieValue)
         values.front() = 0; // a roll never continues whatever came before it
-    writeSongCells (firstBar * 16, values);
+    writeSongCells (firstBar * bar, values);
+}
+
+glitch::Meter OpenGlitchAudioProcessor::getMeter() const noexcept
+{
+    const int host = hostMeter.load (std::memory_order_relaxed);
+    return host != 0 ? glitch::unpackMeter (host) : getManualMeter();
+}
+
+void OpenGlitchAudioProcessor::setManualMeter (glitch::Meter m) noexcept
+{
+    if (glitch::isSupported (m))
+        manualMeter.store (glitch::packMeter (m), std::memory_order_relaxed);
 }
 
 std::int32_t OpenGlitchAudioProcessor::getMaxRegionTicks (int effect) const noexcept
@@ -784,7 +799,8 @@ void OpenGlitchAudioProcessor::updateLfos (int numSamples)
     auto intOf = [] (std::atomic<float>* raw) { return (int) std::lround (raw->load()); };
 
     // LFO 2 first: its output may steer LFO 1 (the derivative behaviour).
-    const double steps2 = lfo::stepsPerCycle (intOf (lfoRaw[1][1]));
+    const double bar = (double) getSixteenthsPerBar(); // the "bar" rates follow the meter
+    const double steps2 = lfo::stepsPerCycle (intOf (lfoRaw[1][1]), bar);
     const double v2 = lfo::advance (lfoStates[1], intOf (lfoRaw[1][0]), sixteenthHz / steps2,
                                     (double) lfoRaw[1][2]->load(), blockSeconds,
                                     lock, ppq * 4.0 / steps2, nextRandom);
@@ -798,7 +814,7 @@ void OpenGlitchAudioProcessor::updateLfos (int numSamples)
     else if (target2 > lfo::off && target2 < lfo::lfo1Rate)
         modContrib[target2] += (float) v2;
 
-    const double steps1 = lfo::stepsPerCycle (intOf (lfoRaw[0][1]));
+    const double steps1 = lfo::stepsPerCycle (intOf (lfoRaw[0][1]), bar);
     const double depth1 = std::clamp ((double) lfoRaw[0][2]->load() * depthScale, 0.0, 1.0);
     const double v1 = lfo::advance (lfoStates[0], intOf (lfoRaw[0][0]),
                                     sixteenthHz / steps1 * rateFactor, depth1, blockSeconds,
@@ -867,7 +883,7 @@ void OpenGlitchAudioProcessor::pushChangedParameters()
             const int sync = (int) std::lround (modSyncRaw->load());
             if (sync > 0)
             {
-                static const float syncSteps[] = { 0.0f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f };
+                const float syncSteps[] = { 0.0f, 1.0f, 2.0f, 4.0f, 8.0f, (float) getSixteenthsPerBar() };
                 const float stepMs = 15000.0f / juce::jmax (1.0f, displayBpm.load());
                 v = 1000.0f / (stepMs * syncSteps[sync]);
             }
@@ -911,6 +927,7 @@ void OpenGlitchAudioProcessor::pushTransport (int numSamples)
 {
     double bpm = 120.0;
     double ppq = 0.0;
+    glitch::Meter reportedMeter { 0, 0 };
     bool playing = false;
     bool hosted = false;
 
@@ -925,8 +942,13 @@ void OpenGlitchAudioProcessor::pushTransport (int numSamples)
                 hosted = true;
                 ppq = *p;
             }
+            if (auto ts = pos->getTimeSignature())
+                reportedMeter = { ts->numerator, ts->denominator };
         }
     }
+    // The host's meter wins when it reports one we can show; else the manual one.
+    hostMeter.store (glitch::isSupported (reportedMeter) ? glitch::packMeter (reportedMeter) : 0,
+                     std::memory_order_relaxed);
 
     diagTransport.store (hosted ? (playing ? hostedPlaying : hostedStopped) : standaloneClock,
                          std::memory_order_relaxed);
@@ -942,7 +964,7 @@ void OpenGlitchAudioProcessor::pushTransport (int numSamples)
     }
 
     {
-        const double barPosition = ppq * 0.25;
+        const double barPosition = ppq * 4.0 / getSixteenthsPerBar();
         diagBarPhase.store ((float) (barPosition - std::floor (barPosition)),
                             std::memory_order_relaxed);
     }
@@ -1529,6 +1551,7 @@ void OpenGlitchAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
         state.setProperty ("tl_follow", getTimelineFollow(), nullptr);
         state.setProperty ("tl_scroll", getTimelineScroll(), nullptr);
         state.setProperty ("tl_snap", (int) getTimelineSnap(), nullptr);
+        state.setProperty ("meter", getManualMeter().toString(), nullptr);
         state.setProperty ("editor_scale", getEditorScale(), nullptr);
         xml = state.createXml();
     }
@@ -1553,7 +1576,8 @@ void OpenGlitchAudioProcessor::setStateInformation (const void* data, int sizeIn
             setTimelineScroll ((int) state.getProperty ("tl_scroll", 0));
             setTimelineSnap ((glitch::Snap) (int) state.getProperty ("tl_snap", 0));
             setEditorScale ((double) state.getProperty ("editor_scale", 1.0));
-            for (auto* id : { "tl_zoom", "tl_follow", "tl_scroll", "tl_snap", "editor_scale" })
+            setManualMeter (glitch::meterFromString (state.getProperty ("meter", "4/4").toString(), {}));
+            for (auto* id : { "tl_zoom", "tl_follow", "tl_scroll", "tl_snap", "editor_scale", "meter" })
                 state.removeProperty (id, nullptr);
 
             apvts.replaceState (state);

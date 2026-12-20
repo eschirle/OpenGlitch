@@ -24,12 +24,15 @@ struct FakePlayHead : juce::AudioPlayHead
     double bpm = 120.0, ppq = 0.0;
     bool playing = false;
     bool provideBpm = true; // some hosts omit tempo from the process context
+    int meterNumerator = 0, meterDenominator = 0; // 0: no time signature reported
 
     juce::Optional<juce::AudioPlayHead::PositionInfo> getPosition() const override
     {
         juce::AudioPlayHead::PositionInfo info;
         if (provideBpm)
             info.setBpm (bpm);
+        if (meterNumerator > 0)
+            info.setTimeSignature (juce::AudioPlayHead::TimeSignature { meterNumerator, meterDenominator });
         info.setIsPlaying (playing);
         info.setPpqPosition (ppq);
         return info;
@@ -637,6 +640,106 @@ TEST_CASE ("timeline model: lengths read as music and time", "[ui][timeline]")
     REQUIRE (lengthLabel (2 * T16 / 3, 120.0) == "1/24" + dot + "83 ms");
     REQUIRE (lengthLabel (4 * T16, 120.0) == "1/4" + dot + "500 ms");
     REQUIRE (lengthLabel (20 * T16, 120.0) == "1 bar + 1/4" + dot + "2.50 s");
+    // Bars are the meter's: in 3/4 a bar is 12 16ths.
+    REQUIRE (lengthLabel (12 * T16, 120.0, 12) == "1 bar" + dot + "1.50 s");
+    REQUIRE (lengthLabel (16 * T16, 120.0, 12) == "1 bar + 1/4" + dot + "2.00 s");
+    REQUIRE (lengthLabel (24 * T16, 120.0, 12) == "2 bars" + dot + "3.00 s");
+}
+
+TEST_CASE ("meter: the DAW's time signature wins, else the manual one", "[host][meter]")
+{
+    Harness h;
+    REQUIRE (h.proc.getMeter() == glitch::Meter { 4, 4 }); // the default
+    REQUIRE_FALSE (h.proc.isMeterFromHost());
+
+    h.proc.setManualMeter ({ 3, 4 });
+    h.run (0.05);
+    REQUIRE (h.proc.getMeter() == glitch::Meter { 3, 4 });
+    REQUIRE (h.proc.getSixteenthsPerBar() == 12);
+
+    // The host reports 7/8: it takes over, stopped or playing.
+    h.playhead.meterNumerator = 7;
+    h.playhead.meterDenominator = 8;
+    h.run (0.05);
+    REQUIRE (h.proc.isMeterFromHost());
+    REQUIRE (h.proc.getMeter() == glitch::Meter { 7, 8 });
+    REQUIRE (h.proc.getManualMeter() == glitch::Meter { 3, 4 });
+
+    // One the timeline can't show (a 32nd-note meter) falls back to the manual one.
+    h.playhead.meterDenominator = 32;
+    h.run (0.05);
+    REQUIRE_FALSE (h.proc.isMeterFromHost());
+    REQUIRE (h.proc.getMeter() == glitch::Meter { 3, 4 });
+
+    // Unsupported manual meters are ignored.
+    h.proc.setManualMeter ({ 5, 3 });
+    h.proc.setManualMeter ({ 33, 8 }); // 66 16ths: longer than a bar may be
+    REQUIRE (h.proc.getManualMeter() == glitch::Meter { 3, 4 });
+
+    // The manual meter is saved with the session; the host's isn't.
+    h.playhead.meterNumerator = 0;
+    h.proc.setManualMeter ({ 6, 8 });
+    juce::MemoryBlock state;
+    h.proc.getStateInformation (state);
+    Harness h2;
+    h2.proc.setStateInformation (state.getData(), (int) state.getSize());
+    REQUIRE (h2.proc.getMeter() == glitch::Meter { 6, 8 });
+}
+
+TEST_CASE ("meter: Song mode's bars follow the meter", "[host][meter][song]")
+{
+    Harness h;
+    h.proc.setManualMeter ({ 3, 4 });
+
+    // DICE and CLEAR act on whole 3/4 bars.
+    std::vector<int> busy (48, 6);
+    h.proc.writeSongCells (0, busy);
+    h.proc.clearSongBars (1, 1);
+    REQUIRE (h.proc.getSongCell (11) != 0);
+    for (int c = 12; c < 24; ++c)
+        REQUIRE (h.proc.getSongCell (c) == 0);
+    REQUIRE (h.proc.getSongCell (24) != 0);
+
+    h.proc.clearSongBars (0, 4);
+    h.setParam ("seq_seed", 7.0f);
+    h.proc.randomizeSongBars (1, 1);
+    bool any = false;
+    for (int c = 0; c < 48; ++c)
+    {
+        if (c < 12 || c >= 24)
+            REQUIRE (h.proc.getSongCell (c) == 0);
+        else
+            any = any || h.proc.getSongCell (c) != 0;
+    }
+    REQUIRE (any);
+
+    // The song holds the same 16ths in any meter, so more bars of 3/4.
+    REQUIRE (h.proc.getMaxSongBars() == OpenGlitchAudioProcessor::songCells / 12);
+    h.proc.setSongBars (5000);
+    REQUIRE (h.proc.getSongBars() == OpenGlitchAudioProcessor::songCells / 12);
+    h.proc.setManualMeter ({ 4, 4 });
+    REQUIRE (h.proc.getSongBars() == OpenGlitchAudioProcessor::songCells / 16);
+}
+
+TEST_CASE ("meter: the timeline zooms and scrolls by the meter's bars", "[host][ui][timeline][meter]")
+{
+    Harness h;
+    GlitchTimeline view (h.proc);
+    h.proc.setManualMeter ({ 7, 8 });
+    h.setParam ("seq_mode", 1.0f);
+    view.refresh();
+    REQUIRE (view.viewCells() == 14);
+    h.proc.setTimelineZoom (2);
+    view.refresh();
+    REQUIRE (view.viewCells() == 28);
+    view.scrollToBar (3);
+    REQUIRE (view.viewStart() == 3 * 14);
+
+    // Loop mode fits whole bars: a 16-step pattern in 7/8 shows two bars.
+    h.setParam ("seq_mode", 0.0f);
+    h.setParam ("seq_length", 16.0f);
+    view.refresh();
+    REQUIRE (view.viewCells() == 28);
 }
 
 TEST_CASE ("timeline gestures edit the loop pattern", "[host][ui][timeline]")
@@ -813,12 +916,12 @@ TEST_CASE ("song mode: past the song limit plays dry without trouble", "[host][s
 {
     Harness h;
     h.setParam ("seq_mode", 1.0f);
-    const int lastBar = OpenGlitchAudioProcessor::maxSongBars - 1;
+    const int lastBar = OpenGlitchAudioProcessor::songCells / 16 - 1;
     std::vector<int> bar (16, 10);
     bar[0] = 7; // gater across the very last bar Song mode can hold
     h.proc.writeSongCells (lastBar * 16, bar);
     h.playhead.playing = true;
-    h.playhead.ppq = (double) OpenGlitchAudioProcessor::maxSongBars * 4.0 - 1.0; // its last beat
+    h.playhead.ppq = (double) OpenGlitchAudioProcessor::songCells / 4.0 - 1.0; // its last beat
 
     std::vector<float> in1;
     auto out1 = h.run (0.4, &in1);

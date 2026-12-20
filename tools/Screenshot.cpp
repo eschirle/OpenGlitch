@@ -77,6 +77,9 @@ int main (int argc, char** argv)
         setParam ("seq_swing", swing.getFloatValue());
     if (auto snap = option ("--snap"); snap.isNotEmpty())
         processor.setTimelineSnap ((glitch::Snap) snap.getIntValue());
+    // "--meter 7/8" sets the session meter (no host here to report one).
+    if (auto meter = option ("--meter"); meter.isNotEmpty())
+        processor.setManualMeter (glitch::meterFromString (meter, {}));
 
     // "--length 32" makes the loop two bars, with a second bar to show.
     if (auto length = option ("--length"); length.isNotEmpty())

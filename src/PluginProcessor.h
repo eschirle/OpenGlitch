@@ -70,9 +70,8 @@ public:
     // Sequencer modes. Loop repeats the pattern (up to 4 bars); Song plays the
     // whole song, where every placed effect sounds exactly once, at its own
     // spot. The mode is the automatable "seq_mode" parameter.
-    static constexpr int maxLoopSteps = 64;                   // 4 bars of 16ths
-    static constexpr int maxSongBars = 1024;                  // ~34 min at 120 BPM
-    static constexpr int songCells = maxSongBars * 16;
+    static constexpr int maxLoopSteps = 64;                   // 4 bars of 4/4 in 16ths
+    static constexpr int songCells = 1024 * 16;               // the song's 16ths: ~34 min at 120 BPM
     static constexpr int tieValue = glitch::tieValue;
     static constexpr std::int32_t loopTickLimit = maxLoopSteps * glitch::ticksPerSixteenth;
     static constexpr std::int32_t songTickLimit = songCells * glitch::ticksPerSixteenth;
@@ -106,10 +105,20 @@ public:
     // The longest region an effect can play at the current tempo and
     // settings, in ticks (0 = no limit). See glitch::maxRegionMs.
     std::int32_t getMaxRegionTicks (int effect) const noexcept;
+    // The session's meter: the host's time signature when it reports one,
+    // otherwise the manual one (saved with the session). See glitch::Meter.
+    glitch::Meter getMeter() const noexcept;
+    bool isMeterFromHost() const noexcept { return hostMeter.load (std::memory_order_relaxed) != 0; }
+    glitch::Meter getManualMeter() const noexcept { return glitch::unpackMeter (manualMeter.load (std::memory_order_relaxed)); }
+    void setManualMeter (glitch::Meter m) noexcept;
+    int getSixteenthsPerBar() const noexcept { return getMeter().sixteenthsPerBar(); }
+    // The most bars the song holds in the current meter (songCells 16ths of them).
+    int getMaxSongBars() const noexcept { return songCells / getSixteenthsPerBar(); }
+
     // Song length in bars: the timeline's scroll range. Hosts don't report the
     // length of a project, so it is a setting that grows as playback passes it.
-    int getSongBars() const noexcept { return songBars.load (std::memory_order_relaxed); }
-    void setSongBars (int bars) noexcept { songBars.store (juce::jlimit (1, maxSongBars, bars), std::memory_order_relaxed); }
+    int getSongBars() const noexcept { return juce::jmin (songBars.load (std::memory_order_relaxed), getMaxSongBars()); }
+    void setSongBars (int bars) noexcept { songBars.store (juce::jlimit (1, songCells, bars), std::memory_order_relaxed); }
 
     // Editor and timeline view settings, saved with the session. Plain
     // values, so the editor can read them every frame without locking.
@@ -118,7 +127,7 @@ public:
     bool getTimelineFollow() const noexcept { return timelineFollow.load (std::memory_order_relaxed); }
     void setTimelineFollow (bool shouldFollow) noexcept { timelineFollow.store (shouldFollow, std::memory_order_relaxed); }
     int getTimelineScroll() const noexcept { return timelineScroll.load (std::memory_order_relaxed); } // first bar on screen
-    void setTimelineScroll (int bar) noexcept { timelineScroll.store (juce::jlimit (0, maxSongBars - 1, bar), std::memory_order_relaxed); }
+    void setTimelineScroll (int bar) noexcept { timelineScroll.store (juce::jlimit (0, songCells - 1, bar), std::memory_order_relaxed); }
     glitch::Snap getTimelineSnap() const noexcept { return (glitch::Snap) timelineSnap.load (std::memory_order_relaxed); }
     void setTimelineSnap (glitch::Snap snap) noexcept { timelineSnap.store (juce::jlimit (0, 2, (int) snap), std::memory_order_relaxed); }
     double getEditorScale() const noexcept { return editorScale.load (std::memory_order_relaxed); }
@@ -212,6 +221,8 @@ private:
     glitch::TripleBuffer<LoopSnapshot> loopBuffer;
     std::atomic<int> regionsVersion { 0 };
     std::atomic<int> songBars { 32 }, timelineZoom { 1 }, timelineScroll { 0 }, timelineSnap { 0 };
+    std::atomic<int> hostMeter { 0 };                                // packed; 0 = the host reports none
+    std::atomic<int> manualMeter { glitch::packMeter (glitch::Meter {}) };
     std::atomic<bool> timelineFollow { true };
     std::atomic<double> editorScale { 1.0 };
     juce::RangedAudioParameter* lengthParam = nullptr;
