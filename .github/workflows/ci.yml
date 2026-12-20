@@ -94,8 +94,8 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OpenGlitch-${{ matrix.name }}
-          path: build/OpenGlitch-v*.zip
+          name: GlitchGye-${{ matrix.name }}
+          path: build/GlitchGye-v*.zip
           if-no-files-found: error
 
   release:
@@ -116,7 +116,7 @@ jobs:
           ls -l dist
           for f in dist/*.zip; do
             case "$(basename "$f")" in
-              OpenGlitch-${GITHUB_REF_NAME}-*) ;;
+              GlitchGye-${GITHUB_REF_NAME}-*) ;;
               *) echo "::error::$f does not match tag ${GITHUB_REF_NAME} — bump project(VERSION) in CMakeLists.txt"; exit 1 ;;
             esac
           done
