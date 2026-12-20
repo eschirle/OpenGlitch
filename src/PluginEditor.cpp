@@ -414,8 +414,11 @@ juce::String lengthLabel (std::int32_t ticks, double bpm, int sixteenthsPerBar)
     if (wholes > 0)
         music = juce::String (wholes) + (wholes == 1 ? " bar" : " bars") + (music.isNotEmpty() ? " + " + music : juce::String());
     const double ms = (double) ticks / glitch::ticksPerSixteenth * 15000.0 / juce::jmax (1.0, bpm);
-    return music + juce::String::fromUTF8 (" \xc2\xb7 ") + (ms >= 1000.0 ? juce::String (ms / 1000.0, 2) + " s"
-                                                                          : juce::String ((int) std::lround (ms)) + " ms");
+    const auto time = ms >= 1000.0 ? juce::String (ms / 1000.0, 2) + " s" : juce::String ((int) std::lround (ms)) + " ms";
+    // A length placed with snap Off is rarely a note value ("437/3840"): show just the time.
+    if (num > 0 && den > 96)
+        return time;
+    return music + juce::String::fromUTF8 (" \xc2\xb7 ") + time;
 }
 } // namespace timeline
 
@@ -723,7 +726,7 @@ void GlitchTimeline::dropEffect (int effect, int tick)
     if (const int hit = timeline::regionAt (rs, tick); hit >= 0)
         commit (timeline::recoloured (rs, limits(), rs[(size_t) hit].start, effect));
     else
-        commit (timeline::inserted (rs, limits(), { timeline::snapDown (tick, snapSize()), snapSize(), (std::int8_t) effect, false }));
+        commit (timeline::inserted (rs, limits(), { timeline::snapDown (tick, snapSize()), newRegionLength(), (std::int8_t) effect, false }));
     const int idx = timeline::regionAt (currentRegions(), tick);
     selectedStart = idx >= 0 ? currentRegions()[(size_t) idx].start : -1;
 }
@@ -831,6 +834,8 @@ void GlitchTimeline::showSnapMenu()
     menu.addItem (1, "1/16 notes", true, snap == glitch::Snap::sixteenth);
     menu.addItem (2, "1/32 notes", true, snap == glitch::Snap::thirtySecond);
     menu.addItem (3, "1/16 triplets", true, snap == glitch::Snap::sixteenthTriplet);
+    menu.addSeparator();
+    menu.addItem (4, "Off (place freely)", true, snap == glitch::Snap::off);
     juce::Component::SafePointer<GlitchTimeline> safe (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (
                             localAreaToGlobal (snapBounds().toNearestInt())),
@@ -967,7 +972,7 @@ void GlitchTimeline::mouseDown (const juce::MouseEvent& e)
     {
         drag = Drag::draw;
         dragAnchor = unit;
-        drawRegion (brush, unit, unit + snapSize());
+        drawRegion (brush, unit, unit + newRegionLength());
         if (onEffectTouched)
             onEffectTouched (brush);
     }
@@ -986,7 +991,8 @@ void GlitchTimeline::mouseDrag (const juce::MouseEvent& e)
         case Drag::draw:
         {
             const auto at = unitAt (x);
-            const auto lo = juce::jmin (dragAnchor, at), hi = juce::jmax (dragAnchor, at) + unit;
+            const auto lo = juce::jmin (dragAnchor, at);
+            const auto hi = juce::jmax (juce::jmax (dragAnchor, at) + unit, lo + newRegionLength());
             commit (timeline::drawn (dragOrigin, limits(), brush, lo, hi));
             selectedStart = lo;
             break;
@@ -1002,7 +1008,7 @@ void GlitchTimeline::mouseDrag (const juce::MouseEvent& e)
         }
         case Drag::resizeStart:
         {
-            const auto newStart = juce::jmin (boundaryAt (x), dragRegionEnd - unit);
+            const auto newStart = juce::jmin (boundaryAt (x), dragRegionEnd - shortestResize());
             commit (timeline::resized (dragOrigin, limits(), dragRegionStart, juce::jmax (0, newStart), dragRegionEnd));
             const int idx = timeline::regionAt (currentRegions(), dragRegionEnd - 1);
             selectedStart = idx >= 0 ? currentRegions()[(size_t) idx].start : -1;
@@ -1010,7 +1016,7 @@ void GlitchTimeline::mouseDrag (const juce::MouseEvent& e)
         }
         case Drag::resizeEnd:
         {
-            const auto newEnd = juce::jmax (boundaryAt (x), dragRegionStart + unit);
+            const auto newEnd = juce::jmax (boundaryAt (x), dragRegionStart + shortestResize());
             commit (timeline::resized (dragOrigin, limits(), dragRegionStart, dragRegionStart, newEnd));
             break;
         }
@@ -1112,7 +1118,7 @@ bool GlitchTimeline::keyPressed (const juce::KeyPress& key)
     }
     if (key == juce::KeyPress::leftKey || key == juce::KeyPress::rightKey)
     {
-        moveRegion (selectedStart, selectedStart + (key == juce::KeyPress::leftKey ? -snapSize() : snapSize()));
+        moveRegion (selectedStart, selectedStart + (key == juce::KeyPress::leftKey ? -nudgeStep() : nudgeStep()));
         return true;
     }
     return false;
@@ -1138,7 +1144,8 @@ juce::String GlitchTimeline::getTooltip()
     }
 
     if (snapBounds().contains (pos))
-        return "Snap: the grid every edit lands on. 1/16 notes, 1/32 notes, or 1/16 triplets.";
+        return "Snap: the grid every edit lands on. 1/16 notes, 1/32 notes, 1/16 triplets, or Off to "
+               "place starts and ends anywhere (the arrow keys then nudge by 1/64).";
 
     if (meterBounds().contains (pos))
         return processor.isMeterFromHost()
@@ -1534,7 +1541,7 @@ void GlitchTimeline::paintLane (juce::Graphics& g, double playCell)
     // Grid lines over everything: bars strongest, then beats, then 16ths, and
     // the finer snap grid (1/32, triplets) faintest when there's room for it.
     const int unit = snapSize();
-    if (unit != T && count <= 32)
+    if (unit != T && ! snapOff() && count <= 32)
     {
         g.setColour (juce::Colours::white.withAlpha (0.03f));
         for (auto t = firstTick + unit; t < lastTick; t += unit)
@@ -1667,7 +1674,7 @@ void GlitchTimeline::paintLane (juce::Graphics& g, double playCell)
     {
         const auto unitStart = unitAt (mousePos.x);
         const auto unitBox = juce::Rectangle<float> (tickX (unitStart), lane.getY(),
-                                                     tickX (unitStart + unit) - tickX (unitStart),
+                                                     tickX (unitStart + newRegionLength()) - tickX (unitStart),
                                                      lane.getHeight()).reduced (1.0f);
         if (drag == Drag::chip)
         {

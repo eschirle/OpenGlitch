@@ -265,17 +265,19 @@ inline double unswungPosition (double position, double swing) noexcept
 }
 
 // --- snap -----------------------------------------------------------------------
-// The editor's grid: every edit lands on multiples of one of these.
-enum class Snap { sixteenth = 0, thirtySecond = 1, sixteenthTriplet = 2 };
+// The editor's grid: every edit lands on multiples of one of these. Off
+// places edges on any tick (1/240 of a 16th).
+enum class Snap { sixteenth = 0, thirtySecond = 1, sixteenthTriplet = 2, off = 3 };
 inline int snapTicks (Snap s) noexcept
 {
     return s == Snap::thirtySecond ? ticksPerSixteenth / 2
          : s == Snap::sixteenthTriplet ? ticksPerSixteenth * 2 / 3
+         : s == Snap::off ? 1
          : ticksPerSixteenth;
 }
 inline const char* snapName (Snap s) noexcept
 {
-    return s == Snap::thirtySecond ? "1/32" : s == Snap::sixteenthTriplet ? "1/16T" : "1/16";
+    return s == Snap::thirtySecond ? "1/32" : s == Snap::sixteenthTriplet ? "1/16T" : s == Snap::off ? "Off" : "1/16";
 }
 
 // --- meter ------------------------------------------------------------------------

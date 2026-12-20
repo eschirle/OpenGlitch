@@ -844,6 +844,38 @@ TEST_CASE ("timeline gestures snap to the chosen grid and stop at effect limits"
     REQUIRE (h.proc.getSongRegions().back().length == most);
 }
 
+TEST_CASE ("timeline gestures with snap Off place regions anywhere", "[host][ui][timeline]")
+{
+    Harness h;
+    GlitchTimeline view (h.proc);
+    h.setParam ("seq_mode", 1.0f);
+
+    view.setSnap (glitch::Snap::off);
+    REQUIRE (h.proc.getTimelineSnap() == glitch::Snap::off);
+    REQUIRE (glitch::snapTicks (glitch::Snap::off) == 1);
+    REQUIRE (juce::String (glitch::snapName (glitch::Snap::off)) == "Off");
+
+    // A chip lands exactly where it's dropped, a 16th long.
+    view.dropEffect (6, 3 * T16 + 37);
+    REQUIRE (h.proc.getSongRegions().front() == glitch::Region { 3 * T16 + 37, T16, 6, false });
+
+    // Moves and resizes keep any tick.
+    view.moveRegion (3 * T16 + 37, 5 * T16 + 101);
+    view.resizeRegion (5 * T16 + 101, 5 * T16 + 101, 7 * T16 + 13);
+    REQUIRE (h.proc.getSongRegions().front() == glitch::Region { 5 * T16 + 101, 2 * T16 - 88, 6, false });
+
+    // The setting is saved with the session.
+    juce::MemoryBlock state;
+    h.proc.getStateInformation (state);
+    Harness h2;
+    h2.proc.setStateInformation (state.getData(), (int) state.getSize());
+    REQUIRE (h2.proc.getTimelineSnap() == glitch::Snap::off);
+
+    // A length that isn't a note value reads as time only.
+    REQUIRE (timeline::lengthLabel (2 * T16 - 88, 120.0) == "204 ms");
+    REQUIRE (timeline::lengthLabel (T16, 120.0) == "1/16" + juce::String::fromUTF8 (" \xc2\xb7 ") + "125 ms");
+}
+
 TEST_CASE ("song mode: a placed effect plays in its own bar only", "[host][song]")
 {
     Harness h;

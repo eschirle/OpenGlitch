@@ -156,9 +156,12 @@ strategy.
 The pattern is edited on a timeline (`GlitchTimeline`): a palette of the nine
 effects above one lane, under a ruler labelled with song positions
 (bar.beat in the session meter) and, where there is room, the time in seconds. The SNAP menu
-picks the grid edits snap to: 1/16, 1/32 or 1/16 triplet. While drawing or
-resizing, a tag shows the region's length as a note value and in ms
-(e.g. "3/32 · 94 ms"). In Loop mode the lane spans the pattern,
+picks the grid edits snap to: 1/16, 1/32 or 1/16 triplet, or Off, which
+places starts and ends on any tick (a dropped chip or a click still makes
+a 1/16, resizes stop at 1/64, and the arrow keys nudge by 1/64). While
+drawing or resizing, a tag shows the region's length as a note value and
+in ms (e.g. "3/32 · 94 ms"; lengths that aren't a note value show only the
+time). In Loop mode the lane spans the pattern,
 zoomed to fit its length (1–4 bars). In Song mode it is a window onto the
 whole song: 1, 2 or 4 bars on screen, scrolled a bar at a time with the
 arrow buttons (shift: a screen), the mouse wheel or the overview strip under

@@ -129,7 +129,7 @@ public:
     int getTimelineScroll() const noexcept { return timelineScroll.load (std::memory_order_relaxed); } // first bar on screen
     void setTimelineScroll (int bar) noexcept { timelineScroll.store (juce::jlimit (0, songCells - 1, bar), std::memory_order_relaxed); }
     glitch::Snap getTimelineSnap() const noexcept { return (glitch::Snap) timelineSnap.load (std::memory_order_relaxed); }
-    void setTimelineSnap (glitch::Snap snap) noexcept { timelineSnap.store (juce::jlimit (0, 2, (int) snap), std::memory_order_relaxed); }
+    void setTimelineSnap (glitch::Snap snap) noexcept { timelineSnap.store (juce::jlimit (0, 3, (int) snap), std::memory_order_relaxed); }
     double getEditorScale() const noexcept { return editorScale.load (std::memory_order_relaxed); }
     void setEditorScale (double scale) noexcept { editorScale.store (juce::jlimit (0.5, 2.5, scale), std::memory_order_relaxed); }
 

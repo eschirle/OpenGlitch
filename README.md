@@ -20,7 +20,7 @@ illformed. Under the hood the DSP is a Pure Data patch compiled to C++ with
 - Nine effects on a timeline lane: drag an effect onto the bar, drag its
   edges to make it longer (a tape stop that winds down over four steps, a
   reverser that flips a whole bar), drag it to move it. Regions snap to
-  1/16, 1/32 or 1/16-triplet lines, follow swing, and show their length in
+  1/16, 1/32 or 1/16-triplet lines (or go anywhere with snap off), follow swing, and show their length in
   notes and milliseconds while you drag
 - Bars and beats follow the DAW's time signature (or a meter you pick when
   the DAW doesn't report one), including the bar-synced LFO rates

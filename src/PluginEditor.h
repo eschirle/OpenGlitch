@@ -168,7 +168,14 @@ private:
 
     std::int32_t wrapLength() const noexcept; // ticks; 0 in Song mode
     timeline::Limits limits() const;
-    int snapSize() const noexcept { return glitch::snapTicks (snap); }
+    int snapSize() const noexcept { return glitch::snapTicks (snap); } // where edges land (1 tick when Off)
+    // With snap Off edges land anywhere, so lengths need their own sizes:
+    // a dropped chip or a click makes a 1/16, a resize stops at 1/64, and
+    // the arrow keys nudge by 1/64. Otherwise all three are the snap unit.
+    bool snapOff() const noexcept { return snap == glitch::Snap::off; }
+    int newRegionLength() const noexcept { return snapOff() ? glitch::ticksPerSixteenth : snapSize(); }
+    int shortestResize() const noexcept { return snapOff() ? glitch::ticksPerSixteenth / 4 : snapSize(); }
+    int nudgeStep() const noexcept { return snapOff() ? glitch::ticksPerSixteenth / 4 : snapSize(); }
     int contentEnd() const noexcept; // 16ths past this never play (loop length / song end)
     bool isPastSongLimit() const noexcept // playhead beyond the last bar Song mode can hold
     {
