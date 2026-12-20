@@ -1,19 +1,51 @@
-# OpenGlitch
+# GlitchGye
 
-[![CI](https://github.com/MiWCryptAnalytics/OpenGlitch/actions/workflows/ci.yml/badge.svg)](https://github.com/MiWCryptAnalytics/OpenGlitch/actions/workflows/ci.yml)
+[![CI](https://github.com/eschirle/OpenGlitch/actions/workflows/ci.yml/badge.svg)](https://github.com/eschirle/OpenGlitch/actions/workflows/ci.yml)
 
-![OpenGlitch UI](docs/screenshot.png)
+![GlitchGye UI](docs/screenshot.png)
 
-OpenGlitch is a free recreation of **dblue Glitch 1.3**, the discontinued
-freeware glitch effect originally created by Kieran Foster. It slices
-incoming audio on a 16-step grid and fires a different effect on every
-step: tape stops, ring mod, retriggers, shuffles, reverses, bit crushes,
-gating, delay, tape-drag stretches.
+GlitchGye is a glitch effect plugin that lets you decide exactly when each
+glitch happens in your song. It slices incoming audio and fires tape stops,
+ring mod, retriggers, shuffles, reverses, bit crushes, gating, delay and
+tape-drag stretches, and you place them on a timeline:
+
+- **A more flexible Loop mode.** Effects are regions you drag in, move and
+  stretch, snapped to 1/16, 1/32 or 1/16 triplets, or placed freely.
+- **Song mode.** Put a glitch at any point in the track and it plays there
+  once, instead of repeating with a loop.
+- **A live waveform behind the regions**, so you can see the audio and put
+  the glitch exactly where you want it.
+
+GlitchGye is built on [OpenGlitch](https://github.com/MiWCryptAnalytics/OpenGlitch)
+by MiWCryptAnalytics, a free recreation of **dblue Glitch 1.3**, the
+discontinued freeware glitch effect originally created by Kieran Foster.
+This repository is a modified fork of OpenGlitch (changes from December
+2026 on); see [What GlitchGye adds](#what-glitchgye-adds-to-openglitch).
 
 It's an independent GPL project, not affiliated with or endorsed by
-illformed. Under the hood the DSP is a Pure Data patch compiled to C++ with
-[hvcc](https://github.com/Wasted-Audio/hvcc) and wrapped in
-[JUCE 8](https://github.com/juce-framework/JUCE).
+illformed or by the OpenGlitch authors. Under the hood the DSP is a Pure
+Data patch compiled to C++ with [hvcc](https://github.com/Wasted-Audio/hvcc)
+and wrapped in [JUCE 8](https://github.com/juce-framework/JUCE).
+
+## What GlitchGye adds to OpenGlitch
+
+- A timeline editor in place of the 16-step grid: effects are regions with
+  a start and a length, drawn, dragged and resized on a lane under a
+  bar.beat ruler with the time in seconds
+- **Song mode**, a song-long timeline (about 34 minutes at 120 BPM) where
+  every placed effect sounds once, at its own position; it scrolls, zooms
+  (1, 2 or 4 bars) and can follow the playhead
+- Loop patterns up to 64 16ths, with regions that can cross bar lines and
+  wrap around the loop end
+- Snap to 1/16, 1/32 or 1/16 triplets, or off for free placement; regions
+  move with swing, and a length readout shows notes and milliseconds while
+  you drag
+- A live waveform behind the regions, coloured by the effect that played
+- Effects that replay recent audio stop at their longest usable length
+  (a 10 s capture buffer, up from 4 s)
+- The DAW's time signature (or one you pick) sets bars, beats and the
+  bar-synced LFO rates
+- Larger UI text and the GlitchGye name and logo
 
 ## Highlights
 
@@ -44,7 +76,7 @@ illformed. Under the hood the DSP is a Pure Data patch compiled to C++ with
 ## Download
 
 Grab the zip for your platform from the
-[releases page](https://github.com/MiWCryptAnalytics/OpenGlitch/releases).
+[releases page](https://github.com/eschirle/OpenGlitch/releases).
 Each one contains the standalone app and:
 
 - **Windows** — VST3
@@ -59,7 +91,7 @@ The macOS builds are not code-signed, so Gatekeeper will quarantine them.
 After unzipping, clear the flag with:
 
 ```sh
-xattr -cr OpenGlitch.vst3 OpenGlitch.component OpenGlitch.app
+xattr -cr GlitchGye.vst3 GlitchGye.component GlitchGye.app
 ```
 
 ## Building
@@ -95,6 +127,9 @@ ctest --test-dir build -j$(nproc)
 
 ## License
 
-GPLv3 — see [LICENSE](LICENSE). Original concept by Kieran Foster; this
-project is not affiliated with illformed. Bundled fonts (Rubik Glitch,
-Space Mono) are under the SIL Open Font License.
+GPLv3 — see [LICENSE](LICENSE). GlitchGye is a modified version of
+[OpenGlitch](https://github.com/MiWCryptAnalytics/OpenGlitch), also GPLv3.
+Original concept by Kieran Foster; this project is not affiliated with
+illformed. The plugin is built with JUCE 8, whose open-source license is
+the AGPLv3, so the built binaries include AGPLv3 code. Bundled fonts
+(Rubik Glitch, Space Mono) are under the SIL Open Font License.

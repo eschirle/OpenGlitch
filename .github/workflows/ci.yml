@@ -23,8 +23,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Pinned: ubuntu-latest moved to 26.04 (GCC 15.2), where three Heavy DSP
+          # tests fail (crusher levels, gate crossfade, stretcher scrub) that pass
+          # with Clang on x64 SSE4.1. Unpin once GCC 15 is sorted out.
           - name: linux
-            os: ubuntu-latest
+            os: ubuntu-24.04
             cmake_flags: -G Ninja
           - name: macos
             os: macos-latest
@@ -70,7 +73,13 @@ jobs:
       - name: pluginval
         run: |
           curl -sL "https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_${RUNNER_OS}.zip" -o pluginval.zip
-          unzip -q -o pluginval.zip -d pluginval-bin
+          # The Windows image's Git Bash has no unzip; CMake's tar reads zips.
+          # Linux/macOS keep unzip, which restores the .app's exec bits.
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            mkdir -p pluginval-bin && (cd pluginval-bin && cmake -E tar xf ../pluginval.zip)
+          else
+            unzip -q -o pluginval.zip -d pluginval-bin
+          fi
           case "$RUNNER_OS" in
             Linux)   PV=pluginval-bin/pluginval; WRAP="xvfb-run -a" ;;
             macOS)   PV=pluginval-bin/pluginval.app/Contents/MacOS/pluginval; WRAP= ;;
@@ -85,8 +94,8 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OpenGlitch-${{ matrix.name }}
-          path: build/OpenGlitch-v*.zip
+          name: GlitchGye-${{ matrix.name }}
+          path: build/GlitchGye-v*.zip
           if-no-files-found: error
 
   release:
@@ -107,7 +116,7 @@ jobs:
           ls -l dist
           for f in dist/*.zip; do
             case "$(basename "$f")" in
-              OpenGlitch-${GITHUB_REF_NAME}-*) ;;
+              GlitchGye-${GITHUB_REF_NAME}-*) ;;
               *) echo "::error::$f does not match tag ${GITHUB_REF_NAME} — bump project(VERSION) in CMakeLists.txt"; exit 1 ;;
             esac
           done

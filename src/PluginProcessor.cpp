@@ -1463,7 +1463,7 @@ juce::AudioProcessorParameter* OpenGlitchAudioProcessor::getBypassParameter() co
     return bypassParam;
 }
 
-const juce::String OpenGlitchAudioProcessor::getName() const  { return "OpenGlitch"; }
+const juce::String OpenGlitchAudioProcessor::getName() const  { return "GlitchGye"; }
 bool OpenGlitchAudioProcessor::acceptsMidi() const            { return true; }
 bool OpenGlitchAudioProcessor::producesMidi() const           { return false; }
 bool OpenGlitchAudioProcessor::isMidiEffect() const           { return false; }
