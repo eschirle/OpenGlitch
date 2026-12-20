@@ -73,7 +73,13 @@ jobs:
       - name: pluginval
         run: |
           curl -sL "https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_${RUNNER_OS}.zip" -o pluginval.zip
-          unzip -q -o pluginval.zip -d pluginval-bin
+          # The Windows image's Git Bash has no unzip; CMake's tar reads zips.
+          # Linux/macOS keep unzip, which restores the .app's exec bits.
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            mkdir -p pluginval-bin && (cd pluginval-bin && cmake -E tar xf ../pluginval.zip)
+          else
+            unzip -q -o pluginval.zip -d pluginval-bin
+          fi
           case "$RUNNER_OS" in
             Linux)   PV=pluginval-bin/pluginval; WRAP="xvfb-run -a" ;;
             macOS)   PV=pluginval-bin/pluginval.app/Contents/MacOS/pluginval; WRAP= ;;
