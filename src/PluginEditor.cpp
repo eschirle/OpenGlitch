@@ -2619,7 +2619,7 @@ MasterPanel::MasterPanel (juce::AudioProcessorValueTreeState& state)
     mixSlider.setSliderStyle (juce::Slider::LinearHorizontal);
     mixSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 15);
     mixSlider.setColour (juce::Slider::rotarySliderFillColourId, glitch::palette::lcd);
-    mixSlider.setTooltip ("Global wet/dry: how much OpenGlitch replaces the input.");
+    mixSlider.setTooltip ("Global wet/dry: how much GlitchGye replaces the input.");
     addAndMakeVisible (mixSlider);
     mixAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
         state, "master_mix", mixSlider);
@@ -2773,13 +2773,13 @@ void AboutOverlay::paint (juce::Graphics& g)
 
     const auto titleFont = glitch::logoFont (28.0f);
     juce::GlyphArrangement measure;
-    measure.addLineOfText (titleFont, "OPEN", 0.0f, 0.0f);
-    const int openW = (int) std::ceil (measure.getBoundingBox (0, -1, true).getWidth());
+    measure.addLineOfText (titleFont, "GLITCH", 0.0f, 0.0f);
+    const int glitchW = (int) std::ceil (measure.getBoundingBox (0, -1, true).getWidth());
     g.setFont (titleFont);
-    g.setColour (text);
-    g.drawText ("OPEN", x, y, openW + 4, 28, juce::Justification::centredLeft);
     g.setColour (glitch::effectColour (3));
-    g.drawText ("GLITCH", x + openW, y, 200, 28, juce::Justification::centredLeft);
+    g.drawText ("GLITCH", x, y, glitchW + 4, 28, juce::Justification::centredLeft);
+    g.setColour (text);
+    g.drawText ("GYE", x + glitchW, y, 200, 28, juce::Justification::centredLeft);
     g.setFont (juce::Font (juce::FontOptions (12.0f)));
     g.setColour (textDim);
     g.drawText (juce::String ("v") + OPENGLITCH_VERSION
@@ -2820,7 +2820,7 @@ void AboutOverlay::paint (juce::Graphics& g)
           2, 12.0f, textDim);
 
     caption ("HIDDEN MOVES");
-    para ("SONG mode: every bar its own glitches; LOOP repeats up to 4 bars\n"
+    para ("SONG mode: every bar its own glitches; LOOP repeats up to 64 16ths\n"
           "Drag region edges to resize; arrow keys nudge, Delete removes\n"
           "Shift-click a pattern slot to copy the current pattern into it\n"
           "Right-click a region to change its effect, or empty lane to add one\n"
@@ -3024,7 +3024,7 @@ void EditorContent::mouseMove (const juce::MouseEvent& e)
 juce::String EditorContent::getTooltip()
 {
     return logoBounds().contains (getMouseXYRelative())
-               ? juce::String ("About OpenGlitch: version, credits, license, hidden moves.")
+               ? juce::String ("About GlitchGye: version, credits, license, hidden moves.")
                : juce::String();
 }
 
@@ -3071,12 +3071,10 @@ void EditorContent::paint (juce::Graphics& g)
 
     const auto titleFont = glitch::logoFont (30.0f);
     juce::GlyphArrangement measure;
-    measure.addLineOfText (titleFont, "OPEN", 0.0f, 0.0f);
-    const int openWidth = (int) std::ceil (measure.getBoundingBox (0, -1, true).getWidth());
+    measure.addLineOfText (titleFont, "GLITCH", 0.0f, 0.0f);
+    const int glitchWidth = (int) std::ceil (measure.getBoundingBox (0, -1, true).getWidth());
 
     g.setFont (titleFont);
-    g.setColour (text);
-    g.drawText ("OPEN", 20, 12, openWidth + 4, 30, juce::Justification::centredLeft);
     const auto brand = glitch::effectColour (3); // the retrigger amber is the brand
     const float heat = juce::jlimit (0.0f, 1.0f, processorRef.getWetActivity() * 1.4f);
     if (heat > 0.03f) // the logo runs hot with the engine
@@ -3084,11 +3082,13 @@ void EditorContent::paint (juce::Graphics& g)
         g.setColour (brand.withAlpha (0.16f * heat));
         for (int dx = -2; dx <= 2; dx += 2)
             for (int dy = -1; dy <= 1; dy += 2)
-                g.drawText ("GLITCH", 20 + openWidth + dx, 12 + dy, 200, 30,
+                g.drawText ("GLITCH", 20 + dx, 12 + dy, glitchWidth + 4, 30,
                             juce::Justification::centredLeft);
     }
     g.setColour (brand.interpolatedWith (juce::Colours::white, 0.25f * heat));
-    g.drawText ("GLITCH", 20 + openWidth, 12, 200, 30, juce::Justification::centredLeft);
+    g.drawText ("GLITCH", 20, 12, glitchWidth + 4, 30, juce::Justification::centredLeft);
+    g.setColour (text);
+    g.drawText ("GYE", 20 + glitchWidth, 12, 200, 30, juce::Justification::centredLeft);
 
     g.setColour (textDim);
     g.setFont (juce::Font (juce::FontOptions (12.0f)));
