@@ -1413,10 +1413,10 @@ void GlitchTimeline::paintRuler (juce::Graphics& g, double playCell)
             {
                 const float used = juce::GlyphArrangement::getStringWidth (font, label) + 6.0f;
                 const auto time = timeLabel (at);
-                const auto small = juce::Font (juce::FontOptions (10.5f));
-                if (juce::GlyphArrangement::getStringWidth (small, time) + used < area.getWidth())
+                const auto timeFont = juce::Font (juce::FontOptions (10.5f));
+                if (juce::GlyphArrangement::getStringWidth (timeFont, time) + used < area.getWidth())
                 {
-                    g.setFont (small);
+                    g.setFont (timeFont);
                     g.setColour (lcd.withAlpha (inPlay ? 0.55f : 0.2f));
                     g.drawText (time, area.withTrimmedLeft (used), juce::Justification::centredLeft);
                 }

@@ -23,8 +23,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Pinned: ubuntu-latest moved to 26.04 (GCC 15.2), where three Heavy DSP
+          # tests fail (crusher levels, gate crossfade, stretcher scrub) that pass
+          # with Clang on x64 SSE4.1. Unpin once GCC 15 is sorted out.
           - name: linux
-            os: ubuntu-latest
+            os: ubuntu-24.04
             cmake_flags: -G Ninja
           - name: macos
             os: macos-latest
