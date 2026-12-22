@@ -156,7 +156,9 @@ strategy.
 The pattern is edited on a timeline (`GlitchTimeline`): a palette of the nine
 effects above one lane, under a ruler labelled with song positions
 (bar.beat in the session meter) and, where there is room, the time in seconds. The SNAP menu
-picks the grid edits snap to: 1/16, 1/32 or 1/16 triplet, or Off, which
+picks the grid edits snap to: 1/4, 1/8, 1/8 triplet, 1/16, 1/16 triplet or
+1/32, counted from each bar line (so a 1/4 grid in 7/8 still starts on every
+downbeat, and the bar's last cell is shorter), or Off, which
 places starts and ends on any tick (a dropped chip or a click still makes
 a 1/16, resizes stop at 1/64, and the arrow keys nudge by 1/64). While
 drawing or resizing, a tag shows the region's length as a note value and

@@ -596,6 +596,56 @@ TEST_CASE ("timeline model: regions land between 16ths", "[ui][timeline]")
     REQUIRE (rs.front().length == 3 * thirtySecond);
 }
 
+TEST_CASE ("timeline model: coarse grids and grids that restart at each bar", "[ui][timeline]")
+{
+    using namespace timeline;
+    using glitch::Snap;
+    REQUIRE (glitch::snapTicks (Snap::quarter) == 4 * T16);
+    REQUIRE (glitch::snapTicks (Snap::eighth) == 2 * T16);
+    REQUIRE (glitch::snapTicks (Snap::eighthTriplet) * 3 == 4 * T16);
+    REQUIRE (juce::String (glitch::snapName (Snap::eighthTriplet)) == "1/8T");
+    REQUIRE (juce::String (glitch::snapName (Snap::quarter)) == "1/4");
+
+    // In 4/4 the bar changes nothing: quarters from the song start.
+    const int quarter = 4 * T16, bar44 = 16 * T16, bar78 = 14 * T16;
+    REQUIRE (snapDown (5 * T16, quarter, bar44) == 4 * T16);
+    REQUIRE (snapNearest (7 * T16, quarter, bar44) == 8 * T16);
+
+    // In 7/8, quarters restart at bar 2's downbeat (14 16ths), not at 16.
+    REQUIRE (snapDown (14 * T16 + 100, quarter) == 12 * T16);          // without the bar
+    REQUIRE (snapDown (14 * T16 + 100, quarter, bar78) == 14 * T16);   // with it
+    REQUIRE (snapDown (13 * T16, quarter, bar78) == 12 * T16);         // the bar's short last cell
+    REQUIRE (snapNearest (13 * T16 + 200, quarter, bar78) == 14 * T16); // the bar line is nearest
+    REQUIRE (snapNearest (12 * T16 + 50, quarter, bar78) == 12 * T16);
+    REQUIRE (snapNearest (19 * T16, quarter, bar78) == 18 * T16);
+}
+
+TEST_CASE ("timeline gestures snap to quarters from each bar line", "[host][ui][timeline][meter]")
+{
+    Harness h;
+    GlitchTimeline view (h.proc);
+    h.proc.setManualMeter ({ 7, 8 });
+    h.setParam ("seq_mode", 1.0f);
+    view.refresh();
+
+    view.setSnap (glitch::Snap::quarter);
+    REQUIRE (h.proc.getTimelineSnap() == glitch::Snap::quarter);
+    view.dropEffect (6, 14 * T16 + 300); // just past bar 2's downbeat
+    REQUIRE (h.proc.getSongRegions().front() == glitch::Region { 14 * T16, 4 * T16, 6, false });
+
+    view.setSnap (glitch::Snap::eighthTriplet);
+    view.dropEffect (3, 2 * T16 + 10);
+    const int eighthTriplet = glitch::snapTicks (glitch::Snap::eighthTriplet);
+    REQUIRE (h.proc.getSongRegions().front() == glitch::Region { eighthTriplet, eighthTriplet, 3, false });
+
+    // Saved with the session.
+    juce::MemoryBlock state;
+    h.proc.getStateInformation (state);
+    Harness h2;
+    h2.proc.setStateInformation (state.getData(), (int) state.getSize());
+    REQUIRE (h2.proc.getTimelineSnap() == glitch::Snap::eighthTriplet);
+}
+
 TEST_CASE ("timeline model: song regions cross bar lines", "[ui][timeline]")
 {
     using namespace timeline;

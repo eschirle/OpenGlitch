@@ -380,14 +380,19 @@ Regions recoloured (const Regions& rs, const Limits& limits, std::int32_t region
     return finish (out, limits);
 }
 
-std::int32_t snapDown (double tick, int snapTicks)
+std::int32_t snapDown (double tick, int snapTicks, int barTicks)
 {
-    return (std::int32_t) (std::floor (tick / snapTicks) * snapTicks);
+    const double bar = barTicks > 0 ? std::floor (tick / barTicks) * barTicks : 0.0;
+    return (std::int32_t) (bar + std::floor ((tick - bar) / snapTicks) * snapTicks);
 }
 
-std::int32_t snapNearest (double tick, int snapTicks)
+std::int32_t snapNearest (double tick, int snapTicks, int barTicks)
 {
-    return (std::int32_t) (std::round (tick / snapTicks) * snapTicks);
+    const double bar = barTicks > 0 ? std::floor (tick / barTicks) * barTicks : 0.0;
+    double line = bar + std::round ((tick - bar) / snapTicks) * snapTicks;
+    if (barTicks > 0 && (line > bar + barTicks || std::abs (bar + barTicks - tick) < std::abs (line - tick)))
+        line = bar + barTicks; // the next bar line is a grid line too
+    return (std::int32_t) line;
 }
 
 juce::String lengthLabel (std::int32_t ticks, double bpm, int sixteenthsPerBar)
@@ -649,15 +654,15 @@ double GlitchTimeline::tickAt (float x) const
 
 std::int32_t GlitchTimeline::unitAt (float x) const
 {
-    const int unit = snapSize();
-    const auto first = viewStart() * T, last = (viewStart() + viewCells()) * T - unit;
-    return juce::jlimit (first, juce::jmax (first, last), timeline::snapDown (tickAt (x), unit));
+    const auto first = viewStart() * T, end = (viewStart() + viewCells()) * T;
+    const double tick = juce::jlimit ((double) first, (double) juce::jmax (first, end - 1), tickAt (x));
+    return juce::jmax (first, timeline::snapDown (tick, snapSize(), barLen * T));
 }
 
 std::int32_t GlitchTimeline::boundaryAt (float x) const
 {
     const auto first = viewStart() * T, last = (viewStart() + viewCells()) * T;
-    return juce::jlimit (first, last, timeline::snapNearest (tickAt (x), snapSize()));
+    return juce::jlimit (first, last, timeline::snapNearest (tickAt (x), snapSize(), barLen * T));
 }
 
 int GlitchTimeline::effectChipAt (juce::Point<float> p) const
@@ -726,7 +731,7 @@ void GlitchTimeline::dropEffect (int effect, int tick)
     if (const int hit = timeline::regionAt (rs, tick); hit >= 0)
         commit (timeline::recoloured (rs, limits(), rs[(size_t) hit].start, effect));
     else
-        commit (timeline::inserted (rs, limits(), { timeline::snapDown (tick, snapSize()), newRegionLength(), (std::int8_t) effect, false }));
+        commit (timeline::inserted (rs, limits(), { timeline::snapDown (tick, snapSize(), barLen * T), newRegionLength(), (std::int8_t) effect, false }));
     const int idx = timeline::regionAt (currentRegions(), tick);
     selectedStart = idx >= 0 ? currentRegions()[(size_t) idx].start : -1;
 }
@@ -830,12 +835,17 @@ void GlitchTimeline::showRegionMenu (int regionTick)
 void GlitchTimeline::showSnapMenu()
 {
     juce::PopupMenu menu;
+    using glitch::Snap;
     menu.addSectionHeader ("Snap edits to");
-    menu.addItem (1, "1/16 notes", true, snap == glitch::Snap::sixteenth);
-    menu.addItem (2, "1/32 notes", true, snap == glitch::Snap::thirtySecond);
-    menu.addItem (3, "1/16 triplets", true, snap == glitch::Snap::sixteenthTriplet);
+    auto item = [&] (Snap s, const char* label) { menu.addItem ((int) s + 1, label, true, snap == s); };
+    item (Snap::quarter, "1/4 notes");
+    item (Snap::eighth, "1/8 notes");
+    item (Snap::eighthTriplet, "1/8 triplets");
+    item (Snap::sixteenth, "1/16 notes");
+    item (Snap::sixteenthTriplet, "1/16 triplets");
+    item (Snap::thirtySecond, "1/32 notes");
     menu.addSeparator();
-    menu.addItem (4, "Off (place freely)", true, snap == glitch::Snap::off);
+    item (Snap::off, "Off (place freely)");
     juce::Component::SafePointer<GlitchTimeline> safe (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (
                             localAreaToGlobal (snapBounds().toNearestInt())),
@@ -1000,7 +1010,7 @@ void GlitchTimeline::mouseDrag (const juce::MouseEvent& e)
         case Drag::move:
         {
             const auto length = dragRegionEnd - dragRegionStart;
-            const auto wanted = timeline::snapNearest (dragRegionStart + (tickAt (x) - dragGrabTick), unit);
+            const auto wanted = timeline::snapNearest (dragRegionStart + (tickAt (x) - dragGrabTick), unit, barLen * T);
             const auto newStart = juce::jlimit (0, moveLimit (length), wanted);
             commit (timeline::moved (dragOrigin, limits(), dragRegionStart, newStart));
             selectedStart = newStart;
@@ -1144,8 +1154,9 @@ juce::String GlitchTimeline::getTooltip()
     }
 
     if (snapBounds().contains (pos))
-        return "Snap: the grid every edit lands on. 1/16 notes, 1/32 notes, 1/16 triplets, or Off to "
-               "place starts and ends anywhere (the arrow keys then nudge by 1/64).";
+        return "Snap: the grid every edit lands on, counted from each bar line. 1/4, 1/8, 1/8 triplets, "
+               "1/16, 1/16 triplets, 1/32, or Off to place starts and ends anywhere (the arrow keys "
+               "then nudge by 1/64).";
 
     if (meterBounds().contains (pos))
         return processor.isMeterFromHost()
@@ -1539,14 +1550,17 @@ void GlitchTimeline::paintLane (juce::Graphics& g, double playCell)
     }
 
     // Grid lines over everything: bars strongest, then beats, then 16ths, and
-    // the finer snap grid (1/32, triplets) faintest when there's room for it.
+    // the snap grid lines that fall between 16ths (1/32, triplets) faintest
+    // when there's room for them. The grid restarts at every bar line.
     const int unit = snapSize();
     if (unit != T && ! snapOff() && count <= 32)
     {
         g.setColour (juce::Colours::white.withAlpha (0.03f));
-        for (auto t = firstTick + unit; t < lastTick; t += unit)
-            if (t % T != 0)
-                g.fillRect (tickX (t) - 0.5f, lane.getY() + regionHeaderH, 1.0f, lane.getHeight() - regionHeaderH);
+        const std::int32_t barTicks = barLen * T;
+        for (auto bar = firstTick - firstTick % barTicks; bar < lastTick; bar += barTicks)
+            for (auto t = bar + unit; t < bar + barTicks && t < lastTick; t += unit)
+                if (t > firstTick && t % T != 0)
+                    g.fillRect (tickX (t) - 0.5f, lane.getY() + regionHeaderH, 1.0f, lane.getHeight() - regionHeaderH);
     }
     for (int cell = first + 1; cell < last; ++cell)
     {

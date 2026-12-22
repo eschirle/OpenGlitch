@@ -78,9 +78,11 @@ namespace timeline
     Regions recoloured (const Regions& rs, const Limits& limits, std::int32_t regionTick, int effect);
 
     // Snapping a position (ticks) to the grid: the grid cell it falls in, or
-    // the nearest grid line.
-    std::int32_t snapDown (double tick, int snapTicks);
-    std::int32_t snapNearest (double tick, int snapTicks);
+    // the nearest grid line. With a bar length (ticks), the grid restarts at
+    // every bar line, so a 1/4 grid in 7/8 still lands on each downbeat; the
+    // last cell of such a bar is the shorter remainder.
+    std::int32_t snapDown (double tick, int snapTicks, int barTicks = 0);
+    std::int32_t snapNearest (double tick, int snapTicks, int barTicks = 0);
 
     // A length as music and time, e.g. "3/32 · 94 ms": whole bars of the
     // meter, then the rest as a fraction of a whole note ("1 bar + 1/8").

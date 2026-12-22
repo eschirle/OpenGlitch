@@ -10,7 +10,8 @@ ring mod, retriggers, shuffles, reverses, bit crushes, gating, delay and
 tape-drag stretches, and you place them on a timeline:
 
 - **A more flexible Loop mode.** Effects are regions you drag in, move and
-  stretch, snapped to 1/16, 1/32 or 1/16 triplets, or placed freely.
+  stretch, snapped to note values from 1/4 down to 1/32 (with 1/8 and
+  1/16 triplets), or placed freely.
 - **Song mode.** Put a glitch at any point in the track and it plays there
   once, instead of repeating with a loop.
 - **A live waveform behind the regions**, so you can see the audio and put
@@ -37,7 +38,8 @@ and wrapped in [JUCE 8](https://github.com/juce-framework/JUCE).
   (1, 2 or 4 bars) and can follow the playhead
 - Loop patterns up to 64 16ths, with regions that can cross bar lines and
   wrap around the loop end
-- Snap to 1/16, 1/32 or 1/16 triplets, or off for free placement; regions
+- Snap to 1/4, 1/8, 1/8 triplets, 1/16, 1/16 triplets or 1/32 (counted from
+  each bar line), or off for free placement; regions
   move with swing, and a length readout shows notes and milliseconds while
   you drag
 - A live waveform behind the regions, coloured by the effect that played
@@ -52,7 +54,7 @@ and wrapped in [JUCE 8](https://github.com/juce-framework/JUCE).
 - Nine effects on a timeline lane: drag an effect onto the bar, drag its
   edges to make it longer (a tape stop that winds down over four steps, a
   reverser that flips a whole bar), drag it to move it. Regions snap to
-  1/16, 1/32 or 1/16-triplet lines (or go anywhere with snap off), follow swing, and show their length in
+  1/4 to 1/32 lines, including triplets (or go anywhere with snap off), follow swing, and show their length in
   notes and milliseconds while you drag
 - Bars and beats follow the DAW's time signature (or a meter you pick when
   the DAW doesn't report one), including the bar-synced LFO rates
