@@ -1368,6 +1368,175 @@ TEST_CASE ("state: regions off the grid survive a save/load round-trip", "[host]
     REQUIRE (h2.proc.getLoopRegions() == loop);
 }
 
+TEST_CASE ("dice: the fill roll leaves no dry gaps", "[host][dice]")
+{
+    Harness h;
+    for (int seed : { 0, 3, 11, 42 })
+    {
+        h.setParam ("seq_seed", (float) seed);
+
+        // Loop: every step of the pattern is covered, starting with the first.
+        h.proc.setLoopRegions ({});
+        h.proc.randomizeActivePattern (true);
+        const auto cells = h.proc.getLoopCells();
+        REQUIRE (glitch::isEffect (cells[0]));
+        for (int c = 0; c < 16; ++c)
+            REQUIRE (cells[(size_t) c] != 0);
+
+        // Song: only the bars rolled are covered; the rest stays dry.
+        h.proc.clearSongBars (0, 8);
+        h.proc.randomizeSongBars (2, 4, true);
+        for (int c = 0; c < 8 * 16; ++c)
+            REQUIRE ((h.proc.getSongCell (c) != 0) == (c >= 2 * 16 && c < 6 * 16));
+        REQUIRE (glitch::isEffect (h.proc.getSongCell (2 * 16)));
+    }
+
+    // The plain roll still leaves gaps.
+    h.setParam ("seq_seed", 5.0f);
+    h.proc.randomizeSongBars (0, 8);
+    int dry = 0;
+    for (int c = 0; c < 8 * 16; ++c)
+        dry += h.proc.getSongCell (c) == 0 ? 1 : 0;
+    REQUIRE (dry > 0);
+}
+
+// Counts the "session changed" notices the host would get.
+struct DirtyCounter : juce::AudioProcessorListener
+{
+    int dirty = 0;
+    void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
+    void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& d) override
+    {
+        if (d.nonParameterStateChanged)
+            ++dirty;
+    }
+};
+
+TEST_CASE ("undo: an edit undoes and redoes, and tells the host", "[host][undo]")
+{
+    Harness h;
+    DirtyCounter counter;
+    h.proc.addListener (&counter);
+    h.setParam ("seq_mode", 1.0f); // Song
+    REQUIRE_FALSE (h.proc.canUndo());
+
+    const glitch::RegionList a { { 0, 4 * tps, 3, false } };
+    const glitch::RegionList b { { 0, 4 * tps, 3, false }, { 8 * tps, tps, 5, false } };
+    h.proc.setSongRegions (a);
+    h.proc.setSongRegions (b);
+    REQUIRE (counter.dirty == 2);
+    h.proc.setSongRegions (b); // no change: no step, no notice
+    REQUIRE (counter.dirty == 2);
+
+    h.proc.undo();
+    REQUIRE (h.proc.getSongRegions() == a);
+    REQUIRE (h.proc.canRedo());
+    h.proc.undo();
+    REQUIRE (h.proc.getSongRegions().empty());
+    REQUIRE_FALSE (h.proc.canUndo());
+    h.proc.undo(); // nothing left: harmless
+    h.proc.redo();
+    h.proc.redo();
+    REQUIRE (h.proc.getSongRegions() == b);
+    REQUIRE_FALSE (h.proc.canRedo());
+    REQUIRE (counter.dirty == 6);
+
+    // A new edit after an undo drops the redo branch.
+    h.proc.undo();
+    h.proc.setSongRegions ({ { 2 * tps, tps, 9, false } });
+    REQUIRE_FALSE (h.proc.canRedo());
+    h.proc.removeListener (&counter);
+}
+
+TEST_CASE ("undo: a drag is one step, DICE and CLEAR one each", "[host][undo]")
+{
+    Harness h;
+    h.setParam ("seq_mode", 1.0f);
+    const auto start = h.proc.getSongRegions();
+
+    h.proc.beginUndoGesture();
+    for (int i = 1; i <= 10; ++i)
+        h.proc.setSongRegions ({ { 0, i * tps, 4, false } });
+    REQUIRE_FALSE (h.proc.canUndo()); // nothing recorded mid-drag
+    h.proc.endUndoGesture();
+    const auto dragged = h.proc.getSongRegions();
+
+    h.proc.randomizeSongBars (0, 2);
+    h.proc.clearSongBars (0, 2);
+    REQUIRE (h.proc.getSongRegions().empty());
+
+    h.proc.undo(); // CLEAR
+    REQUIRE_FALSE (h.proc.getSongRegions().empty());
+    h.proc.undo(); // DICE
+    REQUIRE (h.proc.getSongRegions() == dragged);
+    h.proc.undo(); // the whole drag
+    REQUIRE (h.proc.getSongRegions() == start);
+    REQUIRE_FALSE (h.proc.canUndo());
+
+    // A gesture that changes nothing records nothing.
+    h.proc.beginUndoGesture();
+    h.proc.endUndoGesture();
+    REQUIRE_FALSE (h.proc.canUndo());
+}
+
+TEST_CASE ("undo: history keeps the last 50 steps", "[host][undo]")
+{
+    Harness h;
+    h.setParam ("seq_mode", 1.0f);
+    for (int i = 1; i <= 60; ++i)
+        h.proc.setSongRegions ({ { 0, i * 10, 1, false } });
+    int undone = 0;
+    while (h.proc.canUndo())
+    {
+        h.proc.undo();
+        ++undone;
+    }
+    REQUIRE (undone == OpenGlitchAudioProcessor::maxUndoSteps);
+    REQUIRE (h.proc.getSongRegions() == glitch::RegionList { { 0, 100, 1, false } }); // step 10
+}
+
+TEST_CASE ("undo: loading a state clears the history", "[host][undo][state]")
+{
+    Harness h;
+    h.proc.setLoopRegions ({ { 0, tps, 2, false } });
+    juce::MemoryBlock blob;
+    h.proc.getStateInformation (blob);
+    h.proc.setLoopRegions ({ { 0, 2 * tps, 6, false } });
+    h.proc.undo();
+    REQUIRE (h.proc.canRedo());
+    h.proc.setStateInformation (blob.getData(), (int) blob.getSize());
+    REQUIRE_FALSE (h.proc.canUndo());
+    REQUIRE_FALSE (h.proc.canRedo());
+}
+
+TEST_CASE ("undo: an edit to another bank or mode brings it back on screen", "[host][undo][pattern]")
+{
+    Harness h;
+    const auto bankA = h.proc.getLoopRegions();
+    h.proc.setLoopRegions ({ { 0, 3 * tps, 7, false } }); // bank A edit
+    h.proc.copyActivePatternTo (2);                         // bank C gets A's list
+    pumpMessages();
+    REQUIRE (h.proc.getActivePattern() == 2);
+    h.setParam ("pattern_select", 0.0f);                    // back to bank A
+    pumpMessages();
+    REQUIRE (h.proc.getActivePattern() == 0);
+
+    h.proc.undo(); // the copy into C: switches to C, which is empty again
+    REQUIRE (h.proc.getActivePattern() == 2);
+    REQUIRE (h.proc.getLoopRegions().empty());
+    pumpMessages();
+    REQUIRE (h.proc.getActivePattern() == 2); // the async update agrees
+
+    h.setParam ("seq_mode", 1.0f); // Song
+    h.proc.undo(); // the bank A edit: back to Loop mode and bank A
+    REQUIRE_FALSE (h.proc.isSongMode());
+    REQUIRE (h.proc.getActivePattern() == 0);
+    REQUIRE (h.proc.getLoopRegions() == bankA);
+
+    h.proc.redo();
+    REQUIRE (h.proc.getLoopRegions() == glitch::RegionList { { 0, 3 * tps, 7, false } });
+}
+
 TEST_CASE ("regions: editing while the audio thread plays is safe", "[host][regions]")
 {
     Harness h;

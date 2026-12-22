@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -91,6 +92,23 @@ public:
     // switches, session loads), so the editor knows when to re-read.
     int getRegionsVersion() const noexcept { return regionsVersion.load (std::memory_order_relaxed); }
 
+    // Undo history for region edits (the UNDO / REDO buttons). Each step is
+    // the timeline it changed (the song or one pattern bank) and that list as
+    // it was before. Every edit through setSongRegions / setLoopRegions and
+    // every pattern copy is one step, except inside a gesture: a drag opens
+    // one with beginUndoGesture and closes it with endUndoGesture, and
+    // becomes a single step. Knobs, swing and lengths are parameters and stay
+    // with the host's undo. Loading a state clears the history. Message
+    // thread only; each step and each undo/redo also tells the host the
+    // session changed, so it asks to save.
+    static constexpr int maxUndoSteps = 50;
+    void beginUndoGesture();
+    void endUndoGesture();
+    bool canUndo() const;
+    bool canRedo() const;
+    void undo();
+    void redo();
+
     // The same arrangement seen as 16th cells (0 dry, 1..9 trigger, 10 Tie),
     // which is how the timeline edits it for now. Song cells are absolute
     // song 16ths; loop cells are the active pattern's 64 steps.
@@ -98,7 +116,8 @@ public:
     std::vector<int> getSongCells() const; // all songCells of them
     void writeSongCells (int firstCell, const std::vector<int>& values);
     void clearSongBars (int firstBar, int numBars);
-    void randomizeSongBars (int firstBar, int numBars); // the DICE button in Song mode
+    // The dice buttons in Song mode; fill leaves no dry gaps in the bars.
+    void randomizeSongBars (int firstBar, int numBars, bool fill = false);
     std::vector<int> getLoopCells() const;              // maxLoopSteps of them
     void setLoopCells (const std::vector<int>& cells);
 
@@ -163,7 +182,7 @@ public:
     static constexpr int numPatterns = 16;
     int getActivePattern() const noexcept { return activeSlot; }
     void copyActivePatternTo (int slot); // message thread only (shift-click in the UI)
-    void randomizeActivePattern();       // message thread only (the DICE button)
+    void randomizeActivePattern (bool fill = false); // message thread only (the dice buttons)
     void randomizeFxKnobs();             // message thread only (the FX dice button)
     void shiftActivePattern (int direction); // message thread only (< > arrows)
     void loadTemplate (int templateIndex);   // message thread only (template buttons)
@@ -212,6 +231,20 @@ private:
     glitch::RegionList songRegions;                                    // guarded by stateLock
     std::array<glitch::RegionList, numPatterns> patternRegions;        // guarded by stateLock
     std::array<int, numPatterns> patternLengths {};                    // guarded by stateLock
+
+    // Undo history (guarded by stateLock). target: -1 the song, 0..15 a bank.
+    struct UndoStep
+    {
+        int target = -1;
+        glitch::RegionList regions;
+    };
+    std::deque<UndoStep> undoSteps, redoSteps;
+    int gestureDepth = 0, gestureTarget = -1;
+    glitch::RegionList gestureBefore;
+    glitch::RegionList& regionsFor (int target);              // under stateLock
+    bool recordStep (int target, glitch::RegionList before); // under stateLock; true if pushed
+    void applyHistory (bool isUndo);
+    void notifyHostOfEdit();                                  // outside stateLock
 
     // Snapshots for the audio thread: written (under stateLock) on every
     // change, acquired once per block.

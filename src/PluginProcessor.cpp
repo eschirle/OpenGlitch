@@ -366,14 +366,15 @@ void OpenGlitchAudioProcessor::loadPattern (int slot)
 
 // A musically weighted random run of step values: ~45% rests keep it
 // musical; the rest is any of the nine effects, sometimes tied into a longer
-// span like the original's wide blocks.
-static std::vector<int> rollSteps (juce::Random& rng, int count)
+// span like the original's wide blocks. With fill there are no rests: every
+// step is an effect (or ties one on), so the roll leaves no dry gaps.
+static std::vector<int> rollSteps (juce::Random& rng, int count, bool fill = false)
 {
     std::vector<int> values ((size_t) count, 0);
     int previous = 0;
     for (auto& v : values)
     {
-        int effect = rng.nextFloat() < 0.45f ? 0 : rng.nextInt ({ 1, 10 });
+        int effect = ! fill && rng.nextFloat() < 0.45f ? 0 : rng.nextInt ({ 1, 10 });
         if (previous != 0 && effect != 0 && rng.nextFloat() < 0.3f)
             effect = 10;
         v = effect;
@@ -452,7 +453,7 @@ void OpenGlitchAudioProcessor::shiftActivePattern (int direction)
     setLoopRegions (glitch::regionsFromCells (rotated, span, true, 1));
 }
 
-void OpenGlitchAudioProcessor::randomizeActivePattern()
+void OpenGlitchAudioProcessor::randomizeActivePattern (bool fill)
 {
     auto rng = makeSeededRng (seedRaw, dicePressCount);
     // Every bar the pattern reaches into gets rolled; the rest stays.
@@ -461,7 +462,7 @@ void OpenGlitchAudioProcessor::randomizeActivePattern()
     const int steps = juce::jmin (maxLoopSteps, (length + bar - 1) / bar * bar);
     auto regions = getLoopRegions();
     glitch::replaceRange (regions, 0, steps * glitch::ticksPerSixteenth,
-                          glitch::regionsFromCells (rollSteps (rng, steps), length, true));
+                          glitch::regionsFromCells (rollSteps (rng, steps, fill), length, true));
     setLoopRegions (regions);
 }
 
@@ -493,10 +494,17 @@ void OpenGlitchAudioProcessor::setSongRegions (glitch::RegionList regions)
         regions.resize ((size_t) SongSnapshot::capacity);
     for (auto& r : regions)
         r.continuation = false; // the song doesn't wrap
-    const juce::ScopedLock sl (stateLock);
-    songRegions = std::move (regions);
-    publishSong();
-    regionsVersion.fetch_add (1, std::memory_order_relaxed);
+    bool recorded = false;
+    {
+        const juce::ScopedLock sl (stateLock);
+        if (gestureDepth == 0 && regions != songRegions)
+            recorded = recordStep (-1, songRegions);
+        songRegions = std::move (regions);
+        publishSong();
+        regionsVersion.fetch_add (1, std::memory_order_relaxed);
+    }
+    if (recorded)
+        notifyHostOfEdit();
 }
 
 glitch::RegionList OpenGlitchAudioProcessor::getLoopRegions() const
@@ -512,10 +520,130 @@ void OpenGlitchAudioProcessor::setLoopRegions (glitch::RegionList regions)
         regions.resize ((size_t) LoopSnapshot::capacity);
     for (size_t i = 0; i < regions.size(); ++i)
         regions[i].continuation = regions[i].continuation && i == 0 && regions[i].start == 0;
+    bool recorded = false;
+    {
+        const juce::ScopedLock sl (stateLock);
+        const int slot = juce::jlimit (0, numPatterns - 1, activeSlot);
+        auto& bank = patternRegions[(size_t) slot];
+        if (gestureDepth == 0 && regions != bank)
+            recorded = recordStep (slot, bank);
+        bank = std::move (regions);
+        publishLoop();
+        regionsVersion.fetch_add (1, std::memory_order_relaxed);
+    }
+    if (recorded)
+        notifyHostOfEdit();
+}
+
+// ---------------------------------------------------------------------------
+// Undo history
+// ---------------------------------------------------------------------------
+glitch::RegionList& OpenGlitchAudioProcessor::regionsFor (int target)
+{
+    return target < 0 ? songRegions : patternRegions[(size_t) juce::jlimit (0, numPatterns - 1, target)];
+}
+
+bool OpenGlitchAudioProcessor::recordStep (int target, glitch::RegionList before)
+{
+    redoSteps.clear();
+    undoSteps.push_back ({ target, std::move (before) });
+    while ((int) undoSteps.size() > maxUndoSteps)
+        undoSteps.pop_front();
+    return true;
+}
+
+void OpenGlitchAudioProcessor::notifyHostOfEdit()
+{
+    // Region edits aren't parameters, so without this the host never learns
+    // the session changed (no "save changes?" prompt, no undo point of its own).
+    updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
+}
+
+void OpenGlitchAudioProcessor::beginUndoGesture()
+{
     const juce::ScopedLock sl (stateLock);
-    patternRegions[(size_t) juce::jlimit (0, numPatterns - 1, activeSlot)] = std::move (regions);
-    publishLoop();
-    regionsVersion.fetch_add (1, std::memory_order_relaxed);
+    if (gestureDepth++ == 0)
+    {
+        gestureTarget = isSongMode() ? -1 : juce::jlimit (0, numPatterns - 1, activeSlot);
+        gestureBefore = regionsFor (gestureTarget);
+    }
+}
+
+void OpenGlitchAudioProcessor::endUndoGesture()
+{
+    bool recorded = false;
+    {
+        const juce::ScopedLock sl (stateLock);
+        if (gestureDepth == 0 || --gestureDepth > 0)
+            return;
+        if (gestureBefore != regionsFor (gestureTarget))
+            recorded = recordStep (gestureTarget, std::move (gestureBefore));
+        gestureBefore = {};
+    }
+    if (recorded)
+        notifyHostOfEdit();
+}
+
+bool OpenGlitchAudioProcessor::canUndo() const
+{
+    const juce::ScopedLock sl (stateLock);
+    return ! undoSteps.empty();
+}
+
+bool OpenGlitchAudioProcessor::canRedo() const
+{
+    const juce::ScopedLock sl (stateLock);
+    return ! redoSteps.empty();
+}
+
+void OpenGlitchAudioProcessor::undo() { applyHistory (true); }
+void OpenGlitchAudioProcessor::redo() { applyHistory (false); }
+
+void OpenGlitchAudioProcessor::applyHistory (bool isUndo)
+{
+    int target = -1;
+    {
+        const juce::ScopedLock sl (stateLock);
+        auto& from = isUndo ? undoSteps : redoSteps;
+        auto& to = isUndo ? redoSteps : undoSteps;
+        if (from.empty() || gestureDepth > 0)
+            return;
+        auto step = std::move (from.back());
+        from.pop_back();
+        target = step.target;
+        auto& list = regionsFor (target);
+        to.push_back ({ target, list });
+        while ((int) to.size() > maxUndoSteps)
+            to.pop_front();
+        list = std::move (step.regions);
+        if (target < 0)
+            publishSong();
+        else if (target == activeSlot)
+            publishLoop();
+        regionsVersion.fetch_add (1, std::memory_order_relaxed);
+    }
+
+    // Show what changed: the mode it belongs to, and its bank. Parameters are
+    // set outside the lock (they call into the host).
+    const bool wantSong = target < 0;
+    if (wantSong != isSongMode())
+        if (auto* mode = apvts.getParameter ("seq_mode"))
+            mode->setValueNotifyingHost (wantSong ? 1.0f : 0.0f);
+    if (! wantSong && target != activeSlot)
+    {
+        // Switch now rather than on the async update, so the bank is on
+        // screen (and playing) as soon as this returns. A pending length
+        // edit belongs to the bank being left.
+        if (patternEdited.exchange (false))
+            storePatternLength (activeSlot);
+        patternParam->setValueNotifyingHost (patternParam->convertTo0to1 ((float) target));
+        {
+            const juce::ScopedLock sl (stateLock);
+            activeSlot = target;
+        }
+        loadPattern (target);
+    }
+    notifyHostOfEdit();
 }
 
 int OpenGlitchAudioProcessor::getSongCell (int cell) const
@@ -557,14 +685,16 @@ void OpenGlitchAudioProcessor::writeSongCells (int firstCell, const std::vector<
     for (auto& r : inside)
         r.start += first * T;
 
-    // Under the lock so a save never captures half an edit.
-    const juce::ScopedLock sl (stateLock);
-    auto regions = songRegions;
+    glitch::RegionList regions;
+    {
+        const juce::ScopedLock sl (stateLock);
+        regions = songRegions;
+    }
     const int continued = lead > 0 ? glitch::regionIndexAt (regions, (std::int64_t) first * T - 1) : -1;
     glitch::replaceRange (regions, first * T, (last + 1) * T, inside);
     if (continued >= 0)
         regions[(size_t) continued].length = first * T + lead * T - regions[(size_t) continued].start;
-    setSongRegions (std::move (regions));
+    setSongRegions (std::move (regions)); // swaps the whole list in under the lock
 }
 
 void OpenGlitchAudioProcessor::clearSongBars (int firstBar, int numBars)
@@ -573,11 +703,11 @@ void OpenGlitchAudioProcessor::clearSongBars (int firstBar, int numBars)
     writeSongCells (firstBar * bar, std::vector<int> ((size_t) (juce::jmax (0, numBars) * bar), 0));
 }
 
-void OpenGlitchAudioProcessor::randomizeSongBars (int firstBar, int numBars)
+void OpenGlitchAudioProcessor::randomizeSongBars (int firstBar, int numBars, bool fill)
 {
     auto rng = makeSeededRng (seedRaw, dicePressCount);
     const int bar = getSixteenthsPerBar();
-    auto values = rollSteps (rng, juce::jmax (0, numBars) * bar);
+    auto values = rollSteps (rng, juce::jmax (0, numBars) * bar, fill);
     if (! values.empty() && values.front() == tieValue)
         values.front() = 0; // a roll never continues whatever came before it
     writeSongCells (firstBar * bar, values);
@@ -619,12 +749,19 @@ void OpenGlitchAudioProcessor::copyActivePatternTo (int slot)
 {
     if (slot < 0 || slot >= numPatterns)
         return;
+    bool recorded = false;
     {
         const juce::ScopedLock sl (stateLock);
-        patternRegions[(size_t) slot] = patternRegions[(size_t) activeSlot];
+        auto& dest = patternRegions[(size_t) slot];
+        const auto& source = patternRegions[(size_t) activeSlot];
+        if (gestureDepth == 0 && dest != source)
+            recorded = recordStep (slot, dest);
+        dest = source;
         patternLengths[(size_t) slot] = juce::jlimit (1, maxLoopSteps, (int) std::lround (lengthRaw->load()));
     }
     patternParam->setValueNotifyingHost (patternParam->convertTo0to1 ((float) slot));
+    if (recorded)
+        notifyHostOfEdit();
 }
 
 void OpenGlitchAudioProcessor::parameterChanged (const juce::String& parameterID, float)
@@ -1571,6 +1708,12 @@ void OpenGlitchAudioProcessor::setStateInformation (const void* data, int sizeIn
             // The plugin keeps the arrangement and view settings itself: take
             // them out of the tree before handing the rest to the parameters.
             loadArrangementFrom (state);
+            // A different arrangement (the host's undo, or a project load):
+            // the plugin's own history no longer applies to it.
+            undoSteps.clear();
+            redoSteps.clear();
+            gestureDepth = 0;
+            gestureBefore = {};
             setTimelineZoom ((int) state.getProperty ("tl_zoom", 1));
             setTimelineFollow ((bool) state.getProperty ("tl_follow", true));
             setTimelineScroll ((int) state.getProperty ("tl_scroll", 0));

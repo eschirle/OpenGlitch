@@ -80,6 +80,8 @@ sweep envelopes stretch across the span.
 
 `seq_chaos` randomly overrides the programmed grid. DICE fills the active
 pattern with a musically weighted random grid (occasionally tying spans);
+the second die (amber pips) rolls the same way without rests, so effects
+cover the whole pattern (in Song mode, the bars on screen) with no dry gaps;
 the FX randomiser dices every effect knob and output strip, with a non-zero
 Seed making rolls reproducible and advancing per press. The Delay's bus
 input (not its wet output) is gated, so its tail rings out past the step.
@@ -169,12 +171,23 @@ whole song: 1, 2 or 4 bars on screen, scrolled a bar at a time with the
 arrow buttons (shift: a screen), the mouse wheel or the overview strip under
 the lane, or paged along with the playhead by FOLLOW (scrolling by hand turns
 it off). The Song-mode strip reads FOLLOW, the arrows, ZOOM, BARS.
-DICE and CLEAR act on the bars on screen in Song mode. Drag a palette chip onto the lane to drop that effect on a
+Both dice and CLEAR act on the bars on screen in Song mode. Drag a palette chip onto the lane to drop that effect on a
 snap line (or onto a region to recolour it), click-drag on empty lane to draw the
 selected effect, drag a region to move it and its edges to resize it.
 Double-click, Delete or the right-click menu removes a region; arrow keys
 nudge the selected one. Edits overwrite: a region dropped inside another
 trims it, and the remainder keeps playing after it.
+
+The header's undo / redo arrows step through the processor's own history
+of region edits: 50 steps, each the timeline it changed (the song or one
+bank) and that list as it was before. A drag is one step (recorded on
+mouse-up); DICE, CLEAR, a rotate, a template or a pattern copy is one each.
+Undoing an edit to the other mode or another bank switches to it first.
+Knobs, swing and lengths are parameters and stay with the DAW's undo, as do
+Cmd/Ctrl+Z. Loading a state (a project, or the DAW's own undo) clears the
+history. Every recorded edit and every undo/redo tells the host the session
+changed (`updateHostDisplay` with `nonParameterStateChanged`): region edits
+aren't parameters, so the DAW wouldn't otherwise know to ask to save.
 
 The lane edits the processor's region lists through the pure functions in
 the `timeline` namespace (`src/Regions.h` holds the shared region

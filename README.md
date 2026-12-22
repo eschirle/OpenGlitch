@@ -43,6 +43,8 @@ and wrapped in [JUCE 8](https://github.com/juce-framework/JUCE).
   move with swing, and a length readout shows notes and milliseconds while
   you drag
 - A live waveform behind the regions, coloured by the effect that played
+- UNDO / REDO buttons for timeline edits (50 steps); region edits also mark
+  the DAW project as changed, so it asks to save
 - Effects that replay recent audio stop at their longest usable length
   (a 10 s capture buffer, up from 4 s)
 - The DAW's time signature (or one you pick) sets bars, beats and the
@@ -66,7 +68,8 @@ and wrapped in [JUCE 8](https://github.com/juce-framework/JUCE).
   what comes out, coloured by the effect playing at each moment
 - 16 pattern banks, switchable live over MIDI (notes 36–51, Loop mode), with
   per-pattern length and swing for odd meters and polymeter loops
-- Chaos, one-click DICE fills, and an FX randomiser with a reproducible seed
+- Chaos, two one-click dice (one leaves dry gaps, one covers every step),
+  and an FX randomiser with a reproducible seed
 - Two tempo-synced LFOs with a live scope — LFO 2 can modulate LFO 1's rate
   or depth for cascaded movement
 - Per-effect output strips (filter, pan, mix, gain) plus a master multimode

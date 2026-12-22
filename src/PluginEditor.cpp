@@ -793,11 +793,11 @@ void GlitchTimeline::clearAll()
     selectedStart = -1;
 }
 
-void GlitchTimeline::diceVisible()
+void GlitchTimeline::diceVisible (bool fill)
 {
     if (! songMode)
         return;
-    processor.randomizeSongBars (scrollBar, zoomBars);
+    processor.randomizeSongBars (scrollBar, zoomBars, fill);
     syncFromProcessor();
 }
 
@@ -893,11 +893,26 @@ void GlitchTimeline::showMeterMenu()
 }
 
 // --- mouse -----------------------------------------------------------------
+GlitchTimeline::~GlitchTimeline()
+{
+    endUndoGesture();
+}
+
+void GlitchTimeline::endUndoGesture()
+{
+    if (undoGestureOpen)
+    {
+        undoGestureOpen = false;
+        processor.endUndoGesture();
+    }
+}
+
 void GlitchTimeline::mouseDown (const juce::MouseEvent& e)
 {
     lastMouseActivityMs = juce::Time::getMillisecondCounter();
     mousePos = e.position;
     drag = Drag::none;
+    endUndoGesture(); // a drag whose mouse-up never arrived
 
     if (const int chip = effectChipAt (e.position); chip > 0)
     {
@@ -962,6 +977,9 @@ void GlitchTimeline::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
+    // Everything from here to mouse-up is one undo step.
+    processor.beginUndoGesture();
+    undoGestureOpen = true;
     dragOrigin = rs;
     if (idx >= 0)
     {
@@ -1051,6 +1069,7 @@ void GlitchTimeline::mouseUp (const juce::MouseEvent& e)
     if (drag == Drag::chip && laneBounds().contains (e.position))
         dropEffect (chipDragEffect, (int) std::floor (tickAt (e.position.x)));
     drag = Drag::none;
+    endUndoGesture();
     repaint();
 }
 
@@ -2887,16 +2906,21 @@ EditorContent::EditorContent (OpenGlitchAudioProcessor& p)
     clearButton.setTooltip ("Wipe the pattern (in Song mode: the bars on screen).");
     clearButton.onClick = [this] { timelineView.clearAll(); };
     addAndMakeVisible (clearButton);
-    diceButton.setTooltip ("Roll a random pattern (in Song mode: the bars on screen). "
-                           "SEED makes it reproducible.");
-    diceButton.onClick = [this]
+    const auto roll = [this] (bool fill)
     {
         if (timelineView.isSongMode())
-            timelineView.diceVisible();
+            timelineView.diceVisible (fill);
         else
-            processorRef.randomizeActivePattern();
+            processorRef.randomizeActivePattern (fill);
     };
+    diceButton.setTooltip ("Roll a random pattern with dry gaps (in Song mode: the bars on screen). "
+                           "SEED makes it reproducible.");
+    diceButton.onClick = [roll] { roll (false); };
     addAndMakeVisible (diceButton);
+    fillDiceButton.setTooltip ("Roll a random pattern with no dry gaps: effects cover the whole "
+                               "pattern (in Song mode: the bars on screen). SEED makes it reproducible.");
+    fillDiceButton.onClick = [roll] { roll (true); };
+    addAndMakeVisible (fillDiceButton);
     fxDiceButton.setTooltip ("Randomize the effect knobs and output strips.");
     fxDiceButton.onClick = [this] { processorRef.randomizeFxKnobs(); };
     addAndMakeVisible (fxDiceButton);
@@ -2906,6 +2930,13 @@ EditorContent::EditorContent (OpenGlitchAudioProcessor& p)
     shiftRightButton.setTooltip ("Rotate the pattern one step later.");
     shiftRightButton.onClick = [this] { processorRef.shiftActivePattern (1); };
     addAndMakeVisible (shiftRightButton);
+    // The plugin's own history of timeline edits; Cmd/Ctrl+Z stays the host's.
+    undoButton.setTooltip ("Undo the last timeline edit (drag, DICE, CLEAR, rotate, template, copy).");
+    undoButton.onClick = [this] { processorRef.undo(); timelineView.refresh(); };
+    addAndMakeVisible (undoButton);
+    redoButton.setTooltip ("Redo the timeline edit just undone.");
+    redoButton.onClick = [this] { processorRef.redo(); timelineView.refresh(); };
+    addAndMakeVisible (redoButton);
 
     statusLabel.setFont (juce::Font (juce::FontOptions (
         juce::Font::getDefaultMonospacedFontName(), 12.5f, juce::Font::plain)));
@@ -3049,6 +3080,8 @@ void EditorContent::timerCallback()
     const bool songMode = timelineView.isSongMode();
     shiftLeftButton.setEnabled (! songMode); // rotating is a loop idea
     shiftRightButton.setEnabled (! songMode);
+    undoButton.setEnabled (processorRef.canUndo());
+    redoButton.setEnabled (processorRef.canRedo());
     repaint (18, 8, 380, 44);                          // reactive logo glow
     repaint (lcdLabel.getBounds().expanded (6, 5));    // LCD waveform
 
@@ -3151,6 +3184,59 @@ void EditorContent::paintOverChildren (juce::Graphics& g)
                 juce::Justification::centred);
 }
 
+void HistoryButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
+{
+    auto& lf = getLookAndFeel();
+    lf.drawButtonBackground (g, *this, findColour (juce::TextButton::buttonColourId), highlighted, down);
+
+    // A hook arrow: an arc over the top, its head pointing back down-left
+    // (undo) or down-right (redo).
+    const auto b = getLocalBounds().toFloat().reduced (getWidth() * 0.26f, getHeight() * 0.28f);
+    const float r = b.getWidth() * 0.5f;
+    const auto c = juce::Point<float> (b.getCentreX(), b.getCentreY() + r * 0.35f);
+    juce::Path arc;
+    arc.addCentredArc (c.x, c.y, r, r, 0.0f, -juce::MathConstants<float>::halfPi * 1.0f,
+                       juce::MathConstants<float>::halfPi * 1.0f, true);
+    const auto tip = juce::Point<float> (c.x - r, c.y); // the arc's left end
+    juce::Path head;
+    head.startNewSubPath (tip.translated (-r * 0.45f, -r * 0.45f));
+    head.lineTo (tip);
+    head.lineTo (tip.translated (r * 0.55f, -r * 0.3f));
+    if (redo)
+    {
+        const auto flip = juce::AffineTransform::scale (-1.0f, 1.0f, c.x, c.y);
+        arc.applyTransform (flip);
+        head.applyTransform (flip);
+    }
+    auto colour = findColour (juce::TextButton::textColourOffId);
+    if (! isEnabled())
+        colour = colour.withMultipliedAlpha (0.35f);
+    g.setColour (colour);
+    const juce::PathStrokeType stroke (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+    g.strokePath (arc, stroke);
+    g.strokePath (head, stroke);
+}
+
+void DiceButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
+{
+    getLookAndFeel().drawButtonBackground (g, *this, findColour (juce::TextButton::buttonColourId), highlighted, down);
+
+    // The die: a rounded square outline with the six face's two columns of three.
+    const float side = juce::jmin (getWidth(), getHeight()) * 0.62f;
+    const auto face = juce::Rectangle<float> (side, side).withCentre (getLocalBounds().toFloat().getCentre());
+    auto colour = pips;
+    if (! isEnabled())
+        colour = colour.withMultipliedAlpha (0.35f);
+    else if (! highlighted && ! down)
+        colour = colour.withMultipliedAlpha (0.85f);
+    g.setColour (colour);
+    g.drawRoundedRectangle (face, side * 0.2f, 1.4f);
+    const float dot = side * 0.18f;
+    for (float fx : { 0.3f, 0.7f })
+        for (float fy : { 0.24f, 0.5f, 0.76f })
+            g.fillEllipse (juce::Rectangle<float> (dot, dot).withCentre ({ face.getX() + side * fx, face.getY() + side * fy }));
+}
+
 void EditorContent::resized()
 {
     const int margin = 18;
@@ -3174,15 +3260,18 @@ void EditorContent::resized()
     lcdLabel.setBounds (lcdX, 20, 214, 26);
     clearButton.setBounds (lcdX - 66, 20, 58, 26);
     fxDiceButton.setBounds (lcdX - 66 - 44, 20, 40, 26);
-    diceButton.setBounds (lcdX - 66 - 44 - 58, 20, 54, 26);
+    fillDiceButton.setBounds (lcdX - 66 - 44 - 30, 20, 26, 26);
+    diceButton.setBounds (lcdX - 66 - 44 - 58, 20, 26, 26);
     shiftRightButton.setBounds (lcdX - 66 - 44 - 58 - 32, 20, 28, 26);
     shiftLeftButton.setBounds (lcdX - 66 - 44 - 58 - 32 - 30, 20, 28, 26);
+    redoButton.setBounds (shiftLeftButton.getX() - 8 - 28, 20, 28, 26);
+    undoButton.setBounds (redoButton.getX() - 30, 20, 28, 26);
     statusLabel.setBounds (getWidth() - margin - 300, 48, 294, 13);
 
     // Loop strip lives in the free header band between the logo and buttons.
-    loopOpenButton.setBounds (240, 16, 46, 24);
-    loopPlayButton.setBounds (290, 16, 46, 24);
-    loopNameLabel.setBounds (338, 16, 128, 24);
+    loopOpenButton.setBounds (222, 16, 46, 24);
+    loopPlayButton.setBounds (272, 16, 46, 24);
+    loopNameLabel.setBounds (322, 16, undoButton.getX() - 8 - 322, 24);
 
     about.setBounds (getLocalBounds());
 }
