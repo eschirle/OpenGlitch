@@ -78,9 +78,11 @@ namespace timeline
     Regions recoloured (const Regions& rs, const Limits& limits, std::int32_t regionTick, int effect);
 
     // Snapping a position (ticks) to the grid: the grid cell it falls in, or
-    // the nearest grid line.
-    std::int32_t snapDown (double tick, int snapTicks);
-    std::int32_t snapNearest (double tick, int snapTicks);
+    // the nearest grid line. With a bar length (ticks), the grid restarts at
+    // every bar line, so a 1/4 grid in 7/8 still lands on each downbeat; the
+    // last cell of such a bar is the shorter remainder.
+    std::int32_t snapDown (double tick, int snapTicks, int barTicks = 0);
+    std::int32_t snapNearest (double tick, int snapTicks, int barTicks = 0);
 
     // A length as music and time, e.g. "3/32 · 94 ms": whole bars of the
     // meter, then the rest as a fraction of a whole note ("1 bar + 1/8").
@@ -107,6 +109,7 @@ class GlitchTimeline : public juce::Component,
 {
 public:
     explicit GlitchTimeline (OpenGlitchAudioProcessor& proc);
+    ~GlitchTimeline() override;
 
     juce::String getTooltip() override;
 
@@ -116,7 +119,7 @@ public:
 
     void refresh();     // editor timer: playhead, follow, waveform, song sync
     void clearAll();    // Loop: the whole pattern. Song: the bars on screen.
-    void diceVisible(); // Song: roll the bars on screen.
+    void diceVisible (bool fill = false); // Song: roll the bars on screen.
     bool isSongMode() const noexcept { return songMode; }
 
     void paint (juce::Graphics&) override;
@@ -229,6 +232,8 @@ private:
 
     Drag drag = Drag::none;
     timeline::Regions dragOrigin;
+    bool undoGestureOpen = false; // a draw/move/resize drag: one undo step
+    void endUndoGesture();
     std::int32_t dragRegionStart = -1, dragRegionEnd = -1, dragAnchor = 0;
     double dragGrabTick = 0.0;
     int chipDragEffect = 0;
@@ -397,6 +402,30 @@ private:
 
 // Full-surface scrim + credits card, opened by clicking the logo. Any click
 // dismisses it.
+// The header's UNDO / REDO buttons: a TextButton's background with a curved
+// arrow drawn on it (the fonts have no arrow glyphs), mirrored for redo.
+class HistoryButton : public juce::Button
+{
+public:
+    explicit HistoryButton (bool isRedo) : juce::Button (isRedo ? "REDO" : "UNDO"), redo (isRedo) {}
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+
+private:
+    bool redo;
+};
+
+// The dice buttons: a die's six face drawn in the button. The pips' colour
+// tells the two rolls apart.
+class DiceButton : public juce::Button
+{
+public:
+    DiceButton (const juce::String& name, juce::Colour pipColour) : juce::Button (name), pips (pipColour) {}
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+
+private:
+    juce::Colour pips;
+};
+
 class AboutOverlay : public juce::Component
 {
 public:
@@ -449,10 +478,13 @@ private:
     juce::Label lcdLabel;
     juce::Label statusLabel; // transport/tick diagnostics
     juce::TextButton clearButton { "CLEAR" };
-    juce::TextButton diceButton { "DICE" };
+    DiceButton diceButton { "DICE", glitch::palette::text };
+    DiceButton fillDiceButton { "FILL DICE", glitch::palette::lamp };
     juce::TextButton fxDiceButton { "FX" };
     juce::TextButton shiftLeftButton { "<" };
     juce::TextButton shiftRightButton { ">" };
+    HistoryButton undoButton { false };
+    HistoryButton redoButton { true };
 
     // Standalone loop player strip
     juce::TextButton loopOpenButton { "OPEN" };

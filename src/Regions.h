@@ -265,19 +265,39 @@ inline double unswungPosition (double position, double swing) noexcept
 }
 
 // --- snap -----------------------------------------------------------------------
-// The editor's grid: every edit lands on multiples of one of these. Off
-// places edges on any tick (1/240 of a 16th).
-enum class Snap { sixteenth = 0, thirtySecond = 1, sixteenthTriplet = 2, off = 3 };
+// The editor's grid: every edit lands on multiples of one of these,
+// counted from each bar line. Off places edges on any tick (1/240 of a
+// 16th). The numbers are what sessions save, so new grids go on the end.
+enum class Snap { sixteenth = 0, thirtySecond = 1, sixteenthTriplet = 2, off = 3,
+                  quarter = 4, eighth = 5, eighthTriplet = 6 };
+constexpr int numSnaps = 7;
 inline int snapTicks (Snap s) noexcept
 {
-    return s == Snap::thirtySecond ? ticksPerSixteenth / 2
-         : s == Snap::sixteenthTriplet ? ticksPerSixteenth * 2 / 3
-         : s == Snap::off ? 1
-         : ticksPerSixteenth;
+    switch (s)
+    {
+        case Snap::quarter:          return ticksPerSixteenth * 4;
+        case Snap::eighth:           return ticksPerSixteenth * 2;
+        case Snap::eighthTriplet:    return ticksPerSixteenth * 4 / 3;
+        case Snap::thirtySecond:     return ticksPerSixteenth / 2;
+        case Snap::sixteenthTriplet: return ticksPerSixteenth * 2 / 3;
+        case Snap::off:              return 1;
+        case Snap::sixteenth:
+        default:                     return ticksPerSixteenth;
+    }
 }
 inline const char* snapName (Snap s) noexcept
 {
-    return s == Snap::thirtySecond ? "1/32" : s == Snap::sixteenthTriplet ? "1/16T" : s == Snap::off ? "Off" : "1/16";
+    switch (s)
+    {
+        case Snap::quarter:          return "1/4";
+        case Snap::eighth:           return "1/8";
+        case Snap::eighthTriplet:    return "1/8T";
+        case Snap::thirtySecond:     return "1/32";
+        case Snap::sixteenthTriplet: return "1/16T";
+        case Snap::off:              return "Off";
+        case Snap::sixteenth:
+        default:                     return "1/16";
+    }
 }
 
 // --- meter ------------------------------------------------------------------------

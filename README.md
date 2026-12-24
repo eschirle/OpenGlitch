@@ -10,7 +10,8 @@ ring mod, retriggers, shuffles, reverses, bit crushes, gating, delay and
 tape-drag stretches, and you place them on a timeline:
 
 - **A more flexible Loop mode.** Effects are regions you drag in, move and
-  stretch, snapped to 1/16, 1/32 or 1/16 triplets, or placed freely.
+  stretch, snapped to note values from 1/4 down to 1/32 (with 1/8 and
+  1/16 triplets), or placed freely.
 - **Song mode.** Put a glitch at any point in the track and it plays there
   once, instead of repeating with a loop.
 - **A live waveform behind the regions**, so you can see the audio and put
@@ -37,10 +38,13 @@ and wrapped in [JUCE 8](https://github.com/juce-framework/JUCE).
   (1, 2 or 4 bars) and can follow the playhead
 - Loop patterns up to 64 16ths, with regions that can cross bar lines and
   wrap around the loop end
-- Snap to 1/16, 1/32 or 1/16 triplets, or off for free placement; regions
+- Snap to 1/4, 1/8, 1/8 triplets, 1/16, 1/16 triplets or 1/32 (counted from
+  each bar line), or off for free placement; regions
   move with swing, and a length readout shows notes and milliseconds while
   you drag
 - A live waveform behind the regions, coloured by the effect that played
+- UNDO / REDO buttons for timeline edits (50 steps); region edits also mark
+  the DAW project as changed, so it asks to save
 - Effects that replay recent audio stop at their longest usable length
   (a 10 s capture buffer, up from 4 s)
 - The DAW's time signature (or one you pick) sets bars, beats and the
@@ -52,7 +56,7 @@ and wrapped in [JUCE 8](https://github.com/juce-framework/JUCE).
 - Nine effects on a timeline lane: drag an effect onto the bar, drag its
   edges to make it longer (a tape stop that winds down over four steps, a
   reverser that flips a whole bar), drag it to move it. Regions snap to
-  1/16, 1/32 or 1/16-triplet lines (or go anywhere with snap off), follow swing, and show their length in
+  1/4 to 1/32 lines, including triplets (or go anywhere with snap off), follow swing, and show their length in
   notes and milliseconds while you drag
 - Bars and beats follow the DAW's time signature (or a meter you pick when
   the DAW doesn't report one), including the bar-synced LFO rates
@@ -64,7 +68,8 @@ and wrapped in [JUCE 8](https://github.com/juce-framework/JUCE).
   what comes out, coloured by the effect playing at each moment
 - 16 pattern banks, switchable live over MIDI (notes 36–51, Loop mode), with
   per-pattern length and swing for odd meters and polymeter loops
-- Chaos, one-click DICE fills, and an FX randomiser with a reproducible seed
+- Chaos, two one-click dice (one leaves dry gaps, one covers every step),
+  and an FX randomiser with a reproducible seed
 - Two tempo-synced LFOs with a live scope — LFO 2 can modulate LFO 1's rate
   or depth for cascaded movement
 - Per-effect output strips (filter, pan, mix, gain) plus a master multimode

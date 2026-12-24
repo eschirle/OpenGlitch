@@ -380,14 +380,19 @@ Regions recoloured (const Regions& rs, const Limits& limits, std::int32_t region
     return finish (out, limits);
 }
 
-std::int32_t snapDown (double tick, int snapTicks)
+std::int32_t snapDown (double tick, int snapTicks, int barTicks)
 {
-    return (std::int32_t) (std::floor (tick / snapTicks) * snapTicks);
+    const double bar = barTicks > 0 ? std::floor (tick / barTicks) * barTicks : 0.0;
+    return (std::int32_t) (bar + std::floor ((tick - bar) / snapTicks) * snapTicks);
 }
 
-std::int32_t snapNearest (double tick, int snapTicks)
+std::int32_t snapNearest (double tick, int snapTicks, int barTicks)
 {
-    return (std::int32_t) (std::round (tick / snapTicks) * snapTicks);
+    const double bar = barTicks > 0 ? std::floor (tick / barTicks) * barTicks : 0.0;
+    double line = bar + std::round ((tick - bar) / snapTicks) * snapTicks;
+    if (barTicks > 0 && (line > bar + barTicks || std::abs (bar + barTicks - tick) < std::abs (line - tick)))
+        line = bar + barTicks; // the next bar line is a grid line too
+    return (std::int32_t) line;
 }
 
 juce::String lengthLabel (std::int32_t ticks, double bpm, int sixteenthsPerBar)
@@ -649,15 +654,15 @@ double GlitchTimeline::tickAt (float x) const
 
 std::int32_t GlitchTimeline::unitAt (float x) const
 {
-    const int unit = snapSize();
-    const auto first = viewStart() * T, last = (viewStart() + viewCells()) * T - unit;
-    return juce::jlimit (first, juce::jmax (first, last), timeline::snapDown (tickAt (x), unit));
+    const auto first = viewStart() * T, end = (viewStart() + viewCells()) * T;
+    const double tick = juce::jlimit ((double) first, (double) juce::jmax (first, end - 1), tickAt (x));
+    return juce::jmax (first, timeline::snapDown (tick, snapSize(), barLen * T));
 }
 
 std::int32_t GlitchTimeline::boundaryAt (float x) const
 {
     const auto first = viewStart() * T, last = (viewStart() + viewCells()) * T;
-    return juce::jlimit (first, last, timeline::snapNearest (tickAt (x), snapSize()));
+    return juce::jlimit (first, last, timeline::snapNearest (tickAt (x), snapSize(), barLen * T));
 }
 
 int GlitchTimeline::effectChipAt (juce::Point<float> p) const
@@ -726,7 +731,7 @@ void GlitchTimeline::dropEffect (int effect, int tick)
     if (const int hit = timeline::regionAt (rs, tick); hit >= 0)
         commit (timeline::recoloured (rs, limits(), rs[(size_t) hit].start, effect));
     else
-        commit (timeline::inserted (rs, limits(), { timeline::snapDown (tick, snapSize()), newRegionLength(), (std::int8_t) effect, false }));
+        commit (timeline::inserted (rs, limits(), { timeline::snapDown (tick, snapSize(), barLen * T), newRegionLength(), (std::int8_t) effect, false }));
     const int idx = timeline::regionAt (currentRegions(), tick);
     selectedStart = idx >= 0 ? currentRegions()[(size_t) idx].start : -1;
 }
@@ -788,11 +793,11 @@ void GlitchTimeline::clearAll()
     selectedStart = -1;
 }
 
-void GlitchTimeline::diceVisible()
+void GlitchTimeline::diceVisible (bool fill)
 {
     if (! songMode)
         return;
-    processor.randomizeSongBars (scrollBar, zoomBars);
+    processor.randomizeSongBars (scrollBar, zoomBars, fill);
     syncFromProcessor();
 }
 
@@ -830,12 +835,17 @@ void GlitchTimeline::showRegionMenu (int regionTick)
 void GlitchTimeline::showSnapMenu()
 {
     juce::PopupMenu menu;
+    using glitch::Snap;
     menu.addSectionHeader ("Snap edits to");
-    menu.addItem (1, "1/16 notes", true, snap == glitch::Snap::sixteenth);
-    menu.addItem (2, "1/32 notes", true, snap == glitch::Snap::thirtySecond);
-    menu.addItem (3, "1/16 triplets", true, snap == glitch::Snap::sixteenthTriplet);
+    auto item = [&] (Snap s, const char* label) { menu.addItem ((int) s + 1, label, true, snap == s); };
+    item (Snap::quarter, "1/4 notes");
+    item (Snap::eighth, "1/8 notes");
+    item (Snap::eighthTriplet, "1/8 triplets");
+    item (Snap::sixteenth, "1/16 notes");
+    item (Snap::sixteenthTriplet, "1/16 triplets");
+    item (Snap::thirtySecond, "1/32 notes");
     menu.addSeparator();
-    menu.addItem (4, "Off (place freely)", true, snap == glitch::Snap::off);
+    item (Snap::off, "Off (place freely)");
     juce::Component::SafePointer<GlitchTimeline> safe (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (
                             localAreaToGlobal (snapBounds().toNearestInt())),
@@ -883,11 +893,26 @@ void GlitchTimeline::showMeterMenu()
 }
 
 // --- mouse -----------------------------------------------------------------
+GlitchTimeline::~GlitchTimeline()
+{
+    endUndoGesture();
+}
+
+void GlitchTimeline::endUndoGesture()
+{
+    if (undoGestureOpen)
+    {
+        undoGestureOpen = false;
+        processor.endUndoGesture();
+    }
+}
+
 void GlitchTimeline::mouseDown (const juce::MouseEvent& e)
 {
     lastMouseActivityMs = juce::Time::getMillisecondCounter();
     mousePos = e.position;
     drag = Drag::none;
+    endUndoGesture(); // a drag whose mouse-up never arrived
 
     if (const int chip = effectChipAt (e.position); chip > 0)
     {
@@ -952,6 +977,9 @@ void GlitchTimeline::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
+    // Everything from here to mouse-up is one undo step.
+    processor.beginUndoGesture();
+    undoGestureOpen = true;
     dragOrigin = rs;
     if (idx >= 0)
     {
@@ -1000,7 +1028,7 @@ void GlitchTimeline::mouseDrag (const juce::MouseEvent& e)
         case Drag::move:
         {
             const auto length = dragRegionEnd - dragRegionStart;
-            const auto wanted = timeline::snapNearest (dragRegionStart + (tickAt (x) - dragGrabTick), unit);
+            const auto wanted = timeline::snapNearest (dragRegionStart + (tickAt (x) - dragGrabTick), unit, barLen * T);
             const auto newStart = juce::jlimit (0, moveLimit (length), wanted);
             commit (timeline::moved (dragOrigin, limits(), dragRegionStart, newStart));
             selectedStart = newStart;
@@ -1041,6 +1069,7 @@ void GlitchTimeline::mouseUp (const juce::MouseEvent& e)
     if (drag == Drag::chip && laneBounds().contains (e.position))
         dropEffect (chipDragEffect, (int) std::floor (tickAt (e.position.x)));
     drag = Drag::none;
+    endUndoGesture();
     repaint();
 }
 
@@ -1144,8 +1173,9 @@ juce::String GlitchTimeline::getTooltip()
     }
 
     if (snapBounds().contains (pos))
-        return "Snap: the grid every edit lands on. 1/16 notes, 1/32 notes, 1/16 triplets, or Off to "
-               "place starts and ends anywhere (the arrow keys then nudge by 1/64).";
+        return "Snap: the grid every edit lands on, counted from each bar line. 1/4, 1/8, 1/8 triplets, "
+               "1/16, 1/16 triplets, 1/32, or Off to place starts and ends anywhere (the arrow keys "
+               "then nudge by 1/64).";
 
     if (meterBounds().contains (pos))
         return processor.isMeterFromHost()
@@ -1539,14 +1569,17 @@ void GlitchTimeline::paintLane (juce::Graphics& g, double playCell)
     }
 
     // Grid lines over everything: bars strongest, then beats, then 16ths, and
-    // the finer snap grid (1/32, triplets) faintest when there's room for it.
+    // the snap grid lines that fall between 16ths (1/32, triplets) faintest
+    // when there's room for them. The grid restarts at every bar line.
     const int unit = snapSize();
     if (unit != T && ! snapOff() && count <= 32)
     {
         g.setColour (juce::Colours::white.withAlpha (0.03f));
-        for (auto t = firstTick + unit; t < lastTick; t += unit)
-            if (t % T != 0)
-                g.fillRect (tickX (t) - 0.5f, lane.getY() + regionHeaderH, 1.0f, lane.getHeight() - regionHeaderH);
+        const std::int32_t barTicks = barLen * T;
+        for (auto bar = firstTick - firstTick % barTicks; bar < lastTick; bar += barTicks)
+            for (auto t = bar + unit; t < bar + barTicks && t < lastTick; t += unit)
+                if (t > firstTick && t % T != 0)
+                    g.fillRect (tickX (t) - 0.5f, lane.getY() + regionHeaderH, 1.0f, lane.getHeight() - regionHeaderH);
     }
     for (int cell = first + 1; cell < last; ++cell)
     {
@@ -2873,16 +2906,21 @@ EditorContent::EditorContent (OpenGlitchAudioProcessor& p)
     clearButton.setTooltip ("Wipe the pattern (in Song mode: the bars on screen).");
     clearButton.onClick = [this] { timelineView.clearAll(); };
     addAndMakeVisible (clearButton);
-    diceButton.setTooltip ("Roll a random pattern (in Song mode: the bars on screen). "
-                           "SEED makes it reproducible.");
-    diceButton.onClick = [this]
+    const auto roll = [this] (bool fill)
     {
         if (timelineView.isSongMode())
-            timelineView.diceVisible();
+            timelineView.diceVisible (fill);
         else
-            processorRef.randomizeActivePattern();
+            processorRef.randomizeActivePattern (fill);
     };
+    diceButton.setTooltip ("Roll a random pattern with dry gaps (in Song mode: the bars on screen). "
+                           "SEED makes it reproducible.");
+    diceButton.onClick = [roll] { roll (false); };
     addAndMakeVisible (diceButton);
+    fillDiceButton.setTooltip ("Roll a random pattern with no dry gaps: effects cover the whole "
+                               "pattern (in Song mode: the bars on screen). SEED makes it reproducible.");
+    fillDiceButton.onClick = [roll] { roll (true); };
+    addAndMakeVisible (fillDiceButton);
     fxDiceButton.setTooltip ("Randomize the effect knobs and output strips.");
     fxDiceButton.onClick = [this] { processorRef.randomizeFxKnobs(); };
     addAndMakeVisible (fxDiceButton);
@@ -2892,6 +2930,13 @@ EditorContent::EditorContent (OpenGlitchAudioProcessor& p)
     shiftRightButton.setTooltip ("Rotate the pattern one step later.");
     shiftRightButton.onClick = [this] { processorRef.shiftActivePattern (1); };
     addAndMakeVisible (shiftRightButton);
+    // The plugin's own history of timeline edits; Cmd/Ctrl+Z stays the host's.
+    undoButton.setTooltip ("Undo the last timeline edit (drag, DICE, CLEAR, rotate, template, copy).");
+    undoButton.onClick = [this] { processorRef.undo(); timelineView.refresh(); };
+    addAndMakeVisible (undoButton);
+    redoButton.setTooltip ("Redo the timeline edit just undone.");
+    redoButton.onClick = [this] { processorRef.redo(); timelineView.refresh(); };
+    addAndMakeVisible (redoButton);
 
     statusLabel.setFont (juce::Font (juce::FontOptions (
         juce::Font::getDefaultMonospacedFontName(), 12.5f, juce::Font::plain)));
@@ -3035,6 +3080,8 @@ void EditorContent::timerCallback()
     const bool songMode = timelineView.isSongMode();
     shiftLeftButton.setEnabled (! songMode); // rotating is a loop idea
     shiftRightButton.setEnabled (! songMode);
+    undoButton.setEnabled (processorRef.canUndo());
+    redoButton.setEnabled (processorRef.canRedo());
     repaint (18, 8, 380, 44);                          // reactive logo glow
     repaint (lcdLabel.getBounds().expanded (6, 5));    // LCD waveform
 
@@ -3137,6 +3184,59 @@ void EditorContent::paintOverChildren (juce::Graphics& g)
                 juce::Justification::centred);
 }
 
+void HistoryButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
+{
+    auto& lf = getLookAndFeel();
+    lf.drawButtonBackground (g, *this, findColour (juce::TextButton::buttonColourId), highlighted, down);
+
+    // A hook arrow: an arc over the top, its head pointing back down-left
+    // (undo) or down-right (redo).
+    const auto b = getLocalBounds().toFloat().reduced (getWidth() * 0.26f, getHeight() * 0.28f);
+    const float r = b.getWidth() * 0.5f;
+    const auto c = juce::Point<float> (b.getCentreX(), b.getCentreY() + r * 0.35f);
+    juce::Path arc;
+    arc.addCentredArc (c.x, c.y, r, r, 0.0f, -juce::MathConstants<float>::halfPi * 1.0f,
+                       juce::MathConstants<float>::halfPi * 1.0f, true);
+    const auto tip = juce::Point<float> (c.x - r, c.y); // the arc's left end
+    juce::Path head;
+    head.startNewSubPath (tip.translated (-r * 0.45f, -r * 0.45f));
+    head.lineTo (tip);
+    head.lineTo (tip.translated (r * 0.55f, -r * 0.3f));
+    if (redo)
+    {
+        const auto flip = juce::AffineTransform::scale (-1.0f, 1.0f, c.x, c.y);
+        arc.applyTransform (flip);
+        head.applyTransform (flip);
+    }
+    auto colour = findColour (juce::TextButton::textColourOffId);
+    if (! isEnabled())
+        colour = colour.withMultipliedAlpha (0.35f);
+    g.setColour (colour);
+    const juce::PathStrokeType stroke (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+    g.strokePath (arc, stroke);
+    g.strokePath (head, stroke);
+}
+
+void DiceButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
+{
+    getLookAndFeel().drawButtonBackground (g, *this, findColour (juce::TextButton::buttonColourId), highlighted, down);
+
+    // The die: a rounded square outline with the six face's two columns of three.
+    const float side = juce::jmin (getWidth(), getHeight()) * 0.62f;
+    const auto face = juce::Rectangle<float> (side, side).withCentre (getLocalBounds().toFloat().getCentre());
+    auto colour = pips;
+    if (! isEnabled())
+        colour = colour.withMultipliedAlpha (0.35f);
+    else if (! highlighted && ! down)
+        colour = colour.withMultipliedAlpha (0.85f);
+    g.setColour (colour);
+    g.drawRoundedRectangle (face, side * 0.2f, 1.4f);
+    const float dot = side * 0.18f;
+    for (float fx : { 0.3f, 0.7f })
+        for (float fy : { 0.24f, 0.5f, 0.76f })
+            g.fillEllipse (juce::Rectangle<float> (dot, dot).withCentre ({ face.getX() + side * fx, face.getY() + side * fy }));
+}
+
 void EditorContent::resized()
 {
     const int margin = 18;
@@ -3160,15 +3260,18 @@ void EditorContent::resized()
     lcdLabel.setBounds (lcdX, 20, 214, 26);
     clearButton.setBounds (lcdX - 66, 20, 58, 26);
     fxDiceButton.setBounds (lcdX - 66 - 44, 20, 40, 26);
-    diceButton.setBounds (lcdX - 66 - 44 - 58, 20, 54, 26);
+    fillDiceButton.setBounds (lcdX - 66 - 44 - 30, 20, 26, 26);
+    diceButton.setBounds (lcdX - 66 - 44 - 58, 20, 26, 26);
     shiftRightButton.setBounds (lcdX - 66 - 44 - 58 - 32, 20, 28, 26);
     shiftLeftButton.setBounds (lcdX - 66 - 44 - 58 - 32 - 30, 20, 28, 26);
+    redoButton.setBounds (shiftLeftButton.getX() - 8 - 28, 20, 28, 26);
+    undoButton.setBounds (redoButton.getX() - 30, 20, 28, 26);
     statusLabel.setBounds (getWidth() - margin - 300, 48, 294, 13);
 
     // Loop strip lives in the free header band between the logo and buttons.
-    loopOpenButton.setBounds (240, 16, 46, 24);
-    loopPlayButton.setBounds (290, 16, 46, 24);
-    loopNameLabel.setBounds (338, 16, 128, 24);
+    loopOpenButton.setBounds (222, 16, 46, 24);
+    loopPlayButton.setBounds (272, 16, 46, 24);
+    loopNameLabel.setBounds (322, 16, undoButton.getX() - 8 - 322, 24);
 
     about.setBounds (getLocalBounds());
 }
