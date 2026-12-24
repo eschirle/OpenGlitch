@@ -383,6 +383,41 @@ static std::vector<int> rollSteps (juce::Random& rng, int count, bool fill = fal
     return values;
 }
 
+// Rolls [from, to) on the timeline's snap grid, counted from each bar line
+// as edits are: one roll per grid cell, Ties merging cells into longer
+// regions (across bar lines too). A bar the grid doesn't divide evenly ends
+// on a shorter cell. Off rolls 16ths. At 1/16 this rolls exactly the cells
+// a plain 16th roll would, so seeded rolls are unchanged there.
+static glitch::RegionList rollRegions (juce::Random& rng, std::int32_t from, std::int32_t to,
+                                       std::int32_t barTicks, glitch::Snap snap, bool fill)
+{
+    const int cell = snap == glitch::Snap::off ? glitch::ticksPerSixteenth : glitch::snapTicks (snap);
+    std::vector<std::int32_t> edges;
+    for (auto bar = from; bar < to; bar += barTicks)
+        for (auto t = bar; t < std::min (bar + barTicks, to); t += cell)
+            edges.push_back (t);
+    if (edges.empty())
+        return {};
+    edges.push_back (to);
+
+    const auto values = rollSteps (rng, (int) edges.size() - 1, fill); // never opens on a Tie
+    glitch::RegionList out;
+    for (size_t i = 0; i < values.size();)
+    {
+        if (! glitch::isEffect (values[i]))
+        {
+            ++i;
+            continue;
+        }
+        auto end = i + 1;
+        while (end < values.size() && values[end] == glitch::tieValue)
+            ++end;
+        out.push_back ({ edges[i], edges[end] - edges[i], (std::int8_t) values[i], false });
+        i = end;
+    }
+    return out;
+}
+
 // Seed > 0 gives reproducible dice rolls, advancing per press like the original.
 static juce::Random makeSeededRng (std::atomic<float>* seedRaw, int& pressCount)
 {
@@ -460,9 +495,10 @@ void OpenGlitchAudioProcessor::randomizeActivePattern (bool fill)
     const int length = juce::jlimit (1, maxLoopSteps, (int) std::lround (lengthRaw->load()));
     const int bar = getSixteenthsPerBar();
     const int steps = juce::jmin (maxLoopSteps, (length + bar - 1) / bar * bar);
+    constexpr int T = glitch::ticksPerSixteenth;
     auto regions = getLoopRegions();
-    glitch::replaceRange (regions, 0, steps * glitch::ticksPerSixteenth,
-                          glitch::regionsFromCells (rollSteps (rng, steps, fill), length, true));
+    glitch::replaceRange (regions, 0, steps * T,
+                          rollRegions (rng, 0, steps * T, bar * T, getTimelineSnap(), fill));
     setLoopRegions (regions);
 }
 
@@ -706,11 +742,23 @@ void OpenGlitchAudioProcessor::clearSongBars (int firstBar, int numBars)
 void OpenGlitchAudioProcessor::randomizeSongBars (int firstBar, int numBars, bool fill)
 {
     auto rng = makeSeededRng (seedRaw, dicePressCount);
-    const int bar = getSixteenthsPerBar();
-    auto values = rollSteps (rng, juce::jmax (0, numBars) * bar, fill);
-    if (! values.empty() && values.front() == tieValue)
-        values.front() = 0; // a roll never continues whatever came before it
-    writeSongCells (firstBar * bar, values);
+    constexpr int T = glitch::ticksPerSixteenth;
+    const int bar = getSixteenthsPerBar() * T;
+    const std::int32_t from = juce::jmax (0, firstBar) * bar;
+    const std::int32_t to = juce::jmin (songCells * T, (firstBar + juce::jmax (0, numBars)) * bar);
+    if (to <= from)
+        return;
+
+    // A roll never continues whatever came before it: regions reaching in
+    // from outside are cut at the edges.
+    const auto rolled = rollRegions (rng, from, to, bar, getTimelineSnap(), fill);
+    glitch::RegionList regions;
+    {
+        const juce::ScopedLock sl (stateLock);
+        regions = songRegions;
+    }
+    glitch::replaceRange (regions, from, to, rolled);
+    setSongRegions (std::move (regions)); // swaps the whole list in under the lock
 }
 
 glitch::Meter OpenGlitchAudioProcessor::getMeter() const noexcept

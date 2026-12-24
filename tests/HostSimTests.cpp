@@ -1687,3 +1687,64 @@ TEST_CASE ("parity: phase-1 reference scenarios", "[.parity]")
         CHECK (worst < 1e-6f);
     }
 }
+
+TEST_CASE ("dice: rolls land on the timeline's snap grid", "[host][dice]")
+{
+    constexpr int T = glitch::ticksPerSixteenth;
+    Harness h;
+
+    // Every edge sits on the grid counted from its bar line, or on a bar's end.
+    auto onGrid = [] (std::int32_t tick, int bar, int grid)
+    {
+        const int inBar = tick % bar;
+        return inBar % grid == 0;
+    };
+    auto check = [&] (const glitch::RegionList& rs, std::int32_t from, std::int32_t to, int bar, int grid)
+    {
+        REQUIRE_FALSE (rs.empty());
+        for (const auto& r : rs)
+        {
+            if (r.end() <= from || r.start >= to)
+                continue;
+            REQUIRE (r.start >= from);
+            REQUIRE (r.end() <= to);
+            REQUIRE (onGrid (r.start, bar, grid));
+            REQUIRE (onGrid (r.end(), bar, grid));
+        }
+    };
+
+    for (auto snap : { glitch::Snap::quarter, glitch::Snap::eighthTriplet, glitch::Snap::thirtySecond })
+    {
+        h.proc.setTimelineSnap (snap);
+        const int grid = glitch::snapTicks (snap);
+        for (int seed : { 0, 3, 11 })
+        {
+            h.setParam ("seq_seed", (float) seed);
+            h.proc.setLoopRegions ({});
+            h.proc.randomizeActivePattern (true);
+            check (h.proc.getLoopRegions(), 0, 16 * T, 16 * T, grid);
+
+            h.proc.clearSongBars (0, 8);
+            h.proc.randomizeSongBars (2, 4, true);
+            check (h.proc.getSongRegions(), 2 * 16 * T, 6 * 16 * T, 16 * T, grid);
+        }
+    }
+
+    // A bar the grid doesn't divide (3/8 under 1/4) ends on a shorter cell;
+    // every bar still restarts the grid from its line.
+    h.proc.setManualMeter ({ 3, 8 });
+    h.proc.setTimelineSnap (glitch::Snap::quarter);
+    h.setParam ("seq_seed", 9.0f);
+    h.proc.clearSongBars (0, 8);
+    h.proc.randomizeSongBars (0, 8, true);
+    const int bar = 6 * T;
+    h.proc.clearSongBars (0, 64); // the 4/4 rolls above reach past these bars
+    h.proc.randomizeSongBars (0, 8, true);
+    for (const auto& r : h.proc.getSongRegions())
+    {
+        REQUIRE (r.end() <= 8 * bar);
+        REQUIRE (onGrid (r.start, bar, 4 * T));
+        REQUIRE ((r.end() % bar == 0 || onGrid (r.end(), bar, 4 * T)));
+    }
+    h.proc.setManualMeter ({ 4, 4 });
+}
