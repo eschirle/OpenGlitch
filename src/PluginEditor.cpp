@@ -56,7 +56,7 @@ static const char* effectBlurb (int effectIndex)
 {
     switch (effectIndex)
     {
-        case 1: return "Winds the tape down to a dead stop across the step. Below 1x it stops early, then sucks backwards.";
+        case 1: return "Slows the tape to a stop, like pulling the plug on a turntable.";
         case 2: return "Ring-modulates the input. Slow frequencies tremolo, fast ones turn drums into robot bells.";
         case 3: return "Loops the first slice of the step. Detune the pitch for stutter arpeggios.";
         case 4: return "Swaps this step for a randomly chosen earlier one. Range sets how far back it digs.";
@@ -73,7 +73,6 @@ static const char* glitch2Blurb (int effectIndex)
 {
     switch (effectIndex)
     {
-        case 1: return "Slows the tape on an S-curve. Region winds down across the whole region.";
         case 2: return "Ring modulator with depth, its own tone, and pitch that follows the input level.";
         case 3: return "Repeats the start of the region, gliding from one repeat length to another.";
         case 4: return "Keeps replaying random slices from earlier in the region, so it needs one longer than a slice.";
@@ -82,7 +81,7 @@ static const char* glitch2Blurb (int effectIndex)
         case 7: return "Steps through the levels you draw, gliding between them.";
         case 8: return "Echoes with a gliding time. They stop with the region, so it needs one longer than TIME.";
         case 9: return "Slows time with short grains and keeps the pitch.";
-        default: return "";
+        default: return effectBlurb (effectIndex); // only one version
     }
 }
 } // namespace glitch
@@ -2211,8 +2210,6 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     blurb.setColour (juce::Label::textColourId, textDim);
     addAndMakeVisible (blurb);
 
-    knobsForEffect[1] = { addKnob (state, "fx_tapestop_speed", "SPEED",
-                                   "Wind-down speed in step lengths. Below 1x the tape stops early, then sucks backwards.") };
     knobsForEffect[2] = { addKnob (state, "fx_mod_freq", "FREQUENCY",
                                    "Ring-mod carrier. Slow is tremolo, fast turns drums into robot bells.") };
     knobsForEffect[3] = { addKnob (state, "fx_retrigger_rate", "SLICES",
@@ -2246,7 +2243,7 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     auto knob = [&] (const char* id, const char* name, const char* tip) { return addKnob (state, id, name, tip); };
     const char* const envTips[2] = { "How quickly the level follower rises.", "How quickly the level follower falls." };
     knobsForGlitch2[1] = { knob ("g2_tape_down", "SLOW DOWN", "How long the tape takes to stop. Region = the whole region."),
-                           knob ("g2_tape_up", "SPEED UP", "How long it takes to get back to speed (in the modes that start it).") };
+                           knob ("g2_tape_up", "SPEED UP", "How long it takes to get back to speed. Not used when PLAY MODE is Stop.") };
     selectorForGlitch2[1] = addSelector ("g2_tape_mode", "PLAY MODE", "What the tape does. Stop/Start and Start/Stop keep cycling.");
     knobsForGlitch2[2] = { knob ("g2_mod_freq", "FREQ", "Oscillator frequency."),
                            knob ("g2_mod_depth", "DEPTH", "How far the oscillator modulates the input. 100% is full ring modulation."),
@@ -2291,13 +2288,24 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
                            knob ("g2_str_gm", "GM", "How far the input level changes the grain length."),
                            knob ("g2_str_attack", "ATTACK", envTips[0]),
                            knob ("g2_str_release", "RELEASE", envTips[1]) };
+    // SPEED UP does nothing in the Stop mode, so gray it out there.
+    tapeModeAttachment = std::make_unique<juce::ParameterAttachment> (
+        *state.getParameter ("g2_tape_mode"), [speedUp = knobsForGlitch2[1][1]] (float mode)
+        {
+            const bool used = juce::roundToInt (mode) != 1;
+            speedUp->slider.setEnabled (used);
+            speedUp->slider.setAlpha (used ? 1.0f : 0.3f);
+            speedUp->nameLabel.setAlpha (used ? 1.0f : 0.3f);
+        });
+    tapeModeAttachment->sendInitialUpdate();
+
     gateSteps.setTooltip ("Level of each step. Drag across to draw.");
     addChildComponent (gateSteps);
 
     for (auto* b : { &glitch2Button, &openGlitchButton })
     {
         b->setTooltip ("A/B: plays this effect the way Glitch 2 does, or with OpenGlitch's own version. "
-                       "Each has its own controls. Shift-click switches all nine effects.");
+                       "Each has its own controls. Shift-click switches every effect that has both.");
         b->setConnectedEdges (b == &glitch2Button ? juce::Button::ConnectedOnRight : juce::Button::ConnectedOnLeft);
         b->onClick = [this, b] { chooseVersion (b == &glitch2Button); };
         addAndMakeVisible (*b);
@@ -2376,6 +2384,7 @@ EffectPanel::Knob* EffectPanel::addKnob (juce::AudioProcessorValueTreeState& sta
     knob->slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     knob->slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 78, 16);
     knob->slider.setTooltip (tooltip);
+    knob->slider.setComponentID (paramID);
     addChildComponent (knob->slider);
 
     knob->nameLabel.setText (name, juce::dontSendNotification);
@@ -2455,6 +2464,7 @@ void EffectPanel::showVersion (bool isGlitch2)
 
     for (auto* b : { &glitch2Button, &openGlitchButton })
     {
+        b->setVisible (currentEffect >= OpenGlitchAudioProcessor::firstWithTwoVersions);
         const bool on = (b == &glitch2Button) == isGlitch2;
         b->setColour (juce::TextButton::buttonColourId, on ? colour : glitch::palette::cellOff);
         b->setColour (juce::TextButton::textColourOffId, on ? juce::Colours::black : glitch::palette::textDim);
@@ -2491,6 +2501,11 @@ void EffectPanel::setEffect (int effectIndex)
         stateRef, pid ("sweep_shape"), sweepBox);
 
     versionAttachment.reset();
+    if (currentEffect < OpenGlitchAudioProcessor::firstWithTwoVersions)
+    {
+        showVersion (true);
+        return;
+    }
     versionAttachment = std::make_unique<juce::ParameterAttachment> (
         *stateRef.getParameter (pid ("engine")), [this] (float v) { showVersion (v < 0.5f); });
     versionAttachment->sendInitialUpdate();

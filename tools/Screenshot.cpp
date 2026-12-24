@@ -94,7 +94,7 @@ int main (int argc, char** argv)
 
     // "--original" shows OpenGlitch's own version of the effects.
     if (flag ("--original"))
-        for (int n = 1; n <= 9; ++n)
+        for (int n = OpenGlitchAudioProcessor::firstWithTwoVersions; n <= 9; ++n)
             setParam (("fx" + juce::String (n) + "_engine").toRawUTF8(), 1.0f);
 
     processor.setPlayConfigDetails (2, 2, 48000.0, 512);

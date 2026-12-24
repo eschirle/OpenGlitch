@@ -54,11 +54,11 @@ std::unique_ptr<juce::AudioParameterInt> makeInt (const char* id, const char* na
 } // namespace
 
 // The Glitch 2 versions' own parameters, at Glitch 2's defaults, and the
-// switch between the two versions of each effect.
+// switch between the two versions of each effect that has two.
 static std::unique_ptr<juce::AudioProcessorParameterGroup> createGlitch2Group (const juce::StringArray& effectNames)
 {
     auto group = std::make_unique<juce::AudioProcessorParameterGroup> ("glitch2", "Glitch 2", "|");
-    for (int n = 1; n <= 9; ++n)
+    for (int n = OpenGlitchAudioProcessor::firstWithTwoVersions; n <= 9; ++n)
         group->addChild (std::make_unique<juce::AudioParameterChoice> (
             juce::ParameterID ("fx" + juce::String (n) + "_engine", 1), effectNames[n] + " Version",
             juce::StringArray { "Glitch 2", "OpenGlitch" }, 0));
@@ -241,10 +241,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::cr
     layout.add (std::move (post));
 
     // Defaults match the Glitch 2 versions where the controls allow, so
-    // switching between the two starts from a similar sound. TapeStop keeps
-    // its own: both versions wind down across the whole region.
+    // switching between the two starts from a similar sound.
     auto effects = std::make_unique<juce::AudioProcessorParameterGroup> ("effects", "Effects", "|");
-    effects->addChild (makeFloat ("fx_tapestop_speed", "Tape Stop Speed", 0.1f, 4.0f, 1.0f, 1.0f, "x step"));
     effects->addChild (makeHz ("fx_mod_freq", "Mod Frequency", 1.0f, 4000.0f, 440.0f, 200.0f));
     effects->addChild (makeInt ("fx_retrigger_rate", "Retrigger Slices", 1, 8, 4, "per step"));
     effects->addChild (makeFloat ("fx_retrigger_pitch", "Retrigger Pitch", 0.25f, 2.0f, 1.0f, 1.0f, "x"));
@@ -310,7 +308,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::cr
                                        "Crush Rate", "Delay Feedback", "Drive",
                                        "Filter Freq", "Gate Duty", "Gate Rate",
                                        "Mod Freq", "Retrig Pitch", "Retrig Rate",
-                                       "Stretch Speed", "TapeStop Speed" };
+                                       "Stretch Speed" };
     juce::StringArray targets2 = targets1;
     targets2.addArray ({ "LFO1 Rate", "LFO1 Depth" });
 
@@ -359,7 +357,7 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
 
     static const char* const linkedIds[] = {
         "seq_chaos", "seq_length", "seq_swing", "seq_declick", "seq_stepenv", "seq_seed",
-        "fx_tapestop_speed", "fx_mod_freq", "fx_retrigger_rate", "fx_retrigger_pitch",
+        "fx_mod_freq", "fx_retrigger_rate", "fx_retrigger_pitch",
         "fx_shuffle_range", "fx_rev_left", "fx_rev_right",
         "fx_crush_rate", "fx_crush_drive", "fx_gate_rate", "fx_gate_duty",
         "fx_delay_div", "fx_delay_feedback", "fx_stretch_speed",
@@ -387,7 +385,7 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
         { "fx_retrigger_pitch", lfo::retrigPitch }, { "fx_gate_duty", lfo::gateDuty },
         { "fx_crush_rate", lfo::crushRate },   { "fx_crush_drive", lfo::crushDrive },
         { "fx_delay_feedback", lfo::delayFeedback }, { "fx_stretch_speed", lfo::stretchSpeed },
-        { "fx_tapestop_speed", lfo::tapestopSpeed }, { "fx_retrigger_rate", lfo::retrigRate },
+        { "fx_retrigger_rate", lfo::retrigRate },
         { "fx_gate_rate", lfo::gateRate },     { "fx_crush_level", lfo::crushBits },
     };
     for (auto& link : paramLinks)
@@ -411,7 +409,7 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
     for (int k = 0; k < 5; ++k)
         postHash[k] = hv_stringToHash (postReceivers[k]);
     seedRaw = apvts.getRawParameterValue ("seq_seed");
-    for (int n = 0; n < 9; ++n)
+    for (int n = firstWithTwoVersions - 1; n < 9; ++n)
         engineRaw[n] = apvts.getRawParameterValue ("fx" + juce::String (n + 1) + "_engine");
     for (int i = 0; i < numG2Params; ++i)
     {
@@ -434,7 +432,6 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
     lengthParam = apvts.getParameter ("seq_length");
     lengthRaw = apvts.getRawParameterValue ("seq_length");
     swingRaw = apvts.getRawParameterValue ("seq_swing");
-    tapestopSpeedRaw = apvts.getRawParameterValue ("fx_tapestop_speed");
     stretchSpeedRaw = apvts.getRawParameterValue ("fx_stretch_speed");
     jassert (patternParam != nullptr && lengthParam != nullptr);
 
@@ -560,7 +557,7 @@ void OpenGlitchAudioProcessor::randomizeFxKnobs()
 {
     auto rng = makeSeededRng (seedRaw, dicePressCount);
 
-    juce::StringArray ids { "fx_tapestop_speed", "fx_mod_freq", "fx_mod_sync",
+    juce::StringArray ids { "fx_mod_freq", "fx_mod_sync",
                             "fx_retrigger_rate", "fx_retrigger_pitch", "fx_shuffle_range",
                             "fx_crush_rate", "fx_crush_drive", "fx_gate_rate", "fx_gate_duty",
                             "fx_delay_div", "fx_delay_feedback", "fx_stretch_speed" };
@@ -568,7 +565,7 @@ void OpenGlitchAudioProcessor::randomizeFxKnobs()
     for (int n = 1; n <= 9; ++n)
         for (auto* s : postIds)
             ids.add ("fx" + juce::String (n) + "_" + s);
-    // Both versions of every effect roll; which one plays is left alone.
+    // Both versions of an effect roll; which one plays is left alone.
     for (auto* id : g2Ids)
         ids.add (id);
     for (int i = 1; i <= glitch2::maxGateSteps; ++i)
@@ -1273,8 +1270,7 @@ std::int32_t OpenGlitchAudioProcessor::regionLimit (int effect, double bpm) cons
         return effect == 1 || effect == 9
             ? (std::int32_t) (glitch2::tapeSeconds * 1000.0 / (15000.0 / juce::jmax (1.0, bpm)) * glitch::ticksPerSixteenth)
             : 0;
-    return glitch::maxRegionTicks (effect, bpm, (double) tapestopSpeedRaw->load (std::memory_order_relaxed),
-                                   (double) stretchSpeedRaw->load (std::memory_order_relaxed));
+    return glitch::maxRegionTicks (effect, bpm, (double) stretchSpeedRaw->load (std::memory_order_relaxed));
 }
 
 void OpenGlitchAudioProcessor::pushPostParameters()

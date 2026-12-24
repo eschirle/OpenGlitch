@@ -212,8 +212,8 @@ TEST_CASE ("tie: a spanned effect differs from re-triggered and dry", "[dsp][spa
         return out;
     };
 
-    auto spanned = runPattern (1.0f, 10.0f, 2);    // tapestop tied across 2 steps
-    auto retriggered = runPattern (1.0f, 1.0f, 1); // two separate 1-step tapestops
+    auto spanned = runPattern (9.0f, 10.0f, 2);    // stretcher tied across 2 steps
+    auto retriggered = runPattern (9.0f, 9.0f, 1); // two separate 1-step stretchers
     auto dry = runPattern (0.0f, 0.0f, 1);
 
     REQUIRE (maxDiff (spanned, dry) > 0.05f);        // span audibly glitches
@@ -329,44 +329,14 @@ TEST_CASE ("retrigger: pitch 2 actually pitches the first slice", "[dsp][fx]")
     REQUIRE (ratio < 2.4f);
 }
 
-TEST_CASE ("tapestop: speed 0.1 parks instead of replaying stale buffer", "[dsp][fx]")
+TEST_CASE ("tapestop: the patch plays it dry, as JUCE plays the effect", "[dsp][fx]")
 {
-    HeavyHarness h;
-    h.set ("host_playing", 0.0f);
-    h.setAllSteps (10.0f);
-    h.set ("step_1", 1.0f);
-    h.set ("fx_tapestop_speed", 0.1f);
-    h.run (10.0); // fill the 10s capture so a runaway read would find loud stale audio
-    h.set ("glitch_spansteps", 8.0f);
-    h.tick (0);
-    auto out = h.run (1.0); // one 8-step span at 120bpm
-    REQUIRE (allFinite (out));
-
-    const size_t quarter = (out.size() / 8) * 2; // quarter of the span, even index
-    std::vector<float> head (out.begin(), out.begin() + (long) quarter);
-    std::vector<float> tail (out.end() - (long) quarter, out.end());
-    // Once fully rewound the read parks at the span start, each channel
-    // holding one interpolated sample. The held level is whatever the input
-    // was at that instant — it lands differently per channel and per SIMD
-    // width — so level tells us nothing. Oscillation does: a runaway read
-    // replays the 220Hz fill (~110 crossings per quarter span), a parked
-    // hold barely moves.
-    auto channel = [] (const std::vector<float>& inter, size_t first) {
-        std::vector<float> v;
-        for (size_t i = first; i < inter.size(); i += 2)
-            v.push_back (inter[i]);
-        return v;
-    };
-    auto crossings = [] (const std::vector<float>& v) {
-        int n = 0;
-        for (size_t i = 1; i < v.size(); ++i)
-            if ((v[i - 1] < 0.0f) != (v[i] < 0.0f))
-                ++n;
-        return n;
-    };
-    REQUIRE (crossings (channel (head, 0)) > 15); // sanity: tape still moving early on
-    REQUIRE (crossings (channel (tail, 0)) < 10);
-    REQUIRE (crossings (channel (tail, 1)) < 10);
+    HeavyHarness dry, tape;
+    dry.setAllSteps (0.0f);
+    tape.setAllSteps (1.0f);
+    dry.set ("host_playing", 1.0f);
+    tape.set ("host_playing", 1.0f);
+    REQUIRE (maxDiff (dry.run (1.0), tape.run (1.0)) < 1e-6f);
 }
 
 TEST_CASE ("smoothing: block-rate parameter jumps stay bounded", "[dsp][fx]")

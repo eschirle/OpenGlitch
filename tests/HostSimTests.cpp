@@ -74,9 +74,10 @@ struct Harness
     // steps counted from 1. setSteps writes a whole pattern at once: written
     // one by one, a Tie set before its trigger would have nothing to continue.
     // Plays the Pd versions of the effects instead of the Glitch 2 ones.
+    // Tapestop only has the Glitch 2 one.
     void useOpenGlitch()
     {
-        for (int n = 1; n <= 9; ++n)
+        for (int n = 2; n <= 9; ++n)
             setParam ("fx" + juce::String (n) + "_engine", 1.0f);
     }
 
@@ -1429,8 +1430,9 @@ TEST_CASE ("versions: every effect starts on Glitch 2, and both versions sound",
     for (int effect = 1; effect <= 9; ++effect)
     {
         INFO ("effect " << effect);
+        const int versions = effect == 1 ? 1 : 2; // Tapestop is Glitch 2 only
         std::vector<float> rendered[2];
-        for (int version = 0; version < 2; ++version)
+        for (int version = 0; version < versions; ++version)
         {
             Harness h;
             REQUIRE (h.proc.usesGlitch2 (effect)); // the default
@@ -1449,7 +1451,7 @@ TEST_CASE ("versions: every effect starts on Glitch 2, and both versions sound",
         // At the matched defaults the two Modulators are the same ring modulator.
         if (effect == 2)
             REQUIRE (maxDiff (rendered[0], rendered[1]) < 0.01f);
-        else
+        else if (versions == 2)
             REQUIRE (maxDiff (rendered[0], rendered[1]) > 0.02f);
     }
 }
@@ -1472,6 +1474,39 @@ TEST_CASE ("versions: switching while the effect plays is heard at once", "[host
     h.setParam ("fx7_engine", 0.0f);
     h.run (0.05);
     REQUIRE (rms (h.run (0.2)) < 0.01f);
+}
+
+TEST_CASE ("versions: the A/B switch hides for Tapestop, which has one version", "[host][ui][versions]")
+{
+    Harness h;
+    REQUIRE (h.proc.apvts.getParameter ("fx1_engine") == nullptr);
+    EffectPanel panel (h.proc.apvts);
+    for (int effect : { 1, 2, 1, 9 })
+    {
+        INFO ("effect " << effect);
+        panel.setEffect (effect);
+        REQUIRE (panel.findChildWithID ("versionGlitch2")->isVisible() == (effect != 1));
+        REQUIRE (panel.findChildWithID ("versionOpenGlitch")->isVisible() == (effect != 1));
+        REQUIRE (panel.findChildWithID ("g2_tape_down")->isVisible() == (effect == 1));
+    }
+}
+
+TEST_CASE ("versions: Tapestop's SPEED UP is grayed out only in Stop mode", "[host][ui][versions]")
+{
+    Harness h;
+    EffectPanel panel (h.proc.apvts);
+    auto* speedUp = panel.findChildWithID ("g2_tape_up");
+    auto* slowDown = panel.findChildWithID ("g2_tape_down");
+    REQUIRE (speedUp != nullptr);
+    REQUIRE (slowDown != nullptr);
+    REQUIRE_FALSE (speedUp->isEnabled()); // Stop is the default
+    for (int mode : { 0, 1, 2, 3, 1 })
+    {
+        INFO ("mode " << mode);
+        h.setParam ("g2_tape_mode", (float) mode);
+        REQUIRE (speedUp->isEnabled() == (mode != 1));
+        REQUIRE (slowDown->isEnabled());
+    }
 }
 
 TEST_CASE ("versions: chaos plays both versions, and the choice is saved", "[host][versions][state]")

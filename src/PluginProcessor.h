@@ -69,12 +69,16 @@ public:
     float getOutputPeak (int index) const noexcept { return outputPeaks[(size_t) index & 255]; }
     int getOutputPeakIndex() const noexcept { return outputPeakIndex.load (std::memory_order_relaxed); }
 
-    // Each effect comes in two versions for A/B comparison, picked by its
-    // "fxN_engine" parameter: the Pd one, or the Glitch 2 one (the default;
-    // see Glitch2Engine.h). Switching while the effect plays restarts it.
+    // Effects from Modulator (2) on come in two versions for A/B comparison,
+    // picked by their "fxN_engine" parameter: the Pd one, or the Glitch 2 one
+    // (the default; see Glitch2Engine.h). Switching while the effect plays
+    // restarts it. Tapestop (1) only has the Glitch 2 version.
+    static constexpr int firstWithTwoVersions = 2;
     bool usesGlitch2 (int effect) const noexcept
     {
-        return effect >= 1 && effect <= 9 && engineRaw[effect - 1]->load (std::memory_order_relaxed) < 0.5f;
+        if (effect < firstWithTwoVersions)
+            return effect == 1;
+        return effect <= 9 && engineRaw[effect - 1]->load (std::memory_order_relaxed) < 0.5f;
     }
 
     // Sequencer modes. Loop repeats the pattern (up to 4 bars); Song plays the
@@ -270,7 +274,6 @@ private:
     juce::RangedAudioParameter* lengthParam = nullptr;
     std::atomic<float>* lengthRaw = nullptr;
     std::atomic<float>* swingRaw = nullptr;
-    std::atomic<float>* tapestopSpeedRaw = nullptr;
     std::atomic<float>* stretchSpeedRaw = nullptr;
     int activeSlot = 0;
     bool loadingPattern = false;
@@ -291,7 +294,7 @@ private:
     std::int32_t regionLimit (int effect, double bpm) const noexcept;
     glitch2::Engine g2;
     glitch2::Settings g2Settings;             // rebuilt every block
-    std::atomic<float>* engineRaw[9] = {};
+    std::atomic<float>* engineRaw[9] = {}; // null for effects with one version
     std::atomic<float>* g2Raw[numG2Params] = {};
     std::atomic<float>* gateLevelRaw[glitch2::maxGateSteps] = {};
     int activeEffect = 0;       // audio thread: the last effect triggered

@@ -36,7 +36,7 @@ not in 1.0.
 
 | # | Original controls | OpenGlitch | Status |
 |---|---|---|---|
-| 1 TapeStop | SlowDown / Delay / SpeedUp | `fx_tapestop_speed` | Adapted — one speed knob covers slow-down↔speed-up; separate delay curve Deferred |
+| 1 TapeStop | SlowDown / Delay / SpeedUp | `g2_tape_down`, `g2_tape_up`, `g2_tape_mode` | Adapted — follows Glitch 2: slow-down and speed-up times plus a play mode |
 | 2 Modulator | Frequency | `fx_mod_freq` + `fx_mod_sync` tempo-sync | Implemented (sync is an addition; phase resets per step) |
 | 2 Modulator | Spread / FM Amt / FM Speed / Sine Mix | — | Deferred |
 | 3 Retrigger | Speed | `fx_retrigger_rate` (slices per step) | Adapted |

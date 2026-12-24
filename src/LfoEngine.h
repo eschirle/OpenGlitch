@@ -17,7 +17,7 @@ enum Shape { sine = 0, triangle, saw, square, random };
 // enum value.
 enum Target { off = 0, chaos, crushBits, crushDrive, crushRate, delayFeedback,
               drive, filterFreq, gateDuty, gateRate, modFreq, retrigPitch,
-              retrigRate, stretchSpeed, tapestopSpeed,
+              retrigRate, stretchSpeed,
               lfo1Rate, lfo1Depth, numTargets };
 
 // 16th-note steps per LFO cycle, indexed by the rate choice parameter
@@ -61,7 +61,6 @@ inline float applyMod (int target, float base, double c)
         case crushDrive:    return std::clamp (base + 4.5f * (float) c, 1.0f, 10.0f);
         case delayFeedback: return std::clamp (base + 0.5f * (float) c, 0.0f, 0.95f);
         case stretchSpeed:  return std::clamp (base + 0.45f * (float) c, 0.1f, 1.0f);
-        case tapestopSpeed: return std::clamp (base * (float) std::exp2 (c), 0.1f, 4.0f);
         case retrigRate:    return std::clamp (base + 3.5f * (float) c, 1.0f, 8.0f);
         case gateRate:      return std::clamp (base + 7.5f * (float) c, 1.0f, 16.0f);
         case crushBits:     return std::clamp (base + 7.5f * (float) c, 1.0f, 16.0f);

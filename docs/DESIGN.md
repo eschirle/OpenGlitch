@@ -13,7 +13,7 @@ at CMake configure time, built as a static library, and wrapped in JUCE 8
 on the next build.
 
 - `pd/glitch_clock.pd` — the 16-step sequencer
-- `pd/fx_*.pd` — the nine effects plus dry
+- `pd/fx_*.pd` — the Pd effects (all but TapeStop) plus dry
 - `pd/glitch_post.pd` — the per-effect output stage
 - `pd/glitch_master.pd` — master drive / filter / mix
 - `src/` — JUCE processor and editor
@@ -49,7 +49,7 @@ timeline draws the same warp: when swing changes, the off-beat lines and
 the regions snapped to them move together.
 
 Reader effects tap a shared 10 s capture buffer, which caps how long some
-regions can be: TapeStop 2·speed·D, Retrigger D, Reverser D/2 and Stretcher
+regions can be (OpenGlitch versions): Retrigger D, Reverser D/2 and Stretcher
 D/(1 − speed), where D is 9.9 s. The editor won't let a region be drawn or
 resized past its effect's limit at the current tempo (the length readout
 turns red at MAX); if the tempo drops later, playback cuts the region at
@@ -63,7 +63,7 @@ crossfades (De-Click, 1–30 ms). Effect indices:
 | # | Effect | Character | Controls |
 |---|--------|-----------|----------|
 | 0 | Dry | untouched input | — |
-| 1 | TapeStop | slows to a stop across the step | `fx_tapestop_speed` |
+| 1 | TapeStop | slows to a stop across the region (C++ only, see below) | `g2_tape_down`, `g2_tape_up`, `g2_tape_mode` |
 | 2 | Modulator | ring mod, tremolo → metallic | `fx_mod_freq` |
 | 3 | Retrigger | loops the step's first slice | `fx_retrigger_rate`, `fx_retrigger_pitch` |
 | 4 | Shuffler | swaps in a random earlier step | `fx_shuffle_range` |
@@ -116,9 +116,10 @@ there; `<` `>` rotate the grid within its length. Four factory templates
 
 ## Two versions of each effect
 
-Every effect also comes in a Glitch 2 version, for A/B comparison. The
+TapeStop is the Glitch 2 version only; the patch plays effect 1 dry. Every
+other effect comes in two versions, for A/B comparison. The
 GLITCH 2 / OPENGLITCH switch in the knob panel (`fxN_engine`) picks which one
-plays; each has its own knobs, and shift-click switches all nine. All start
+plays; each has its own knobs, and shift-click switches them all. All start
 on Glitch 2. Switching while the effect plays restarts it in the other
 version at once.
 
@@ -138,7 +139,7 @@ regions can be 15 s long; the others have no limit.
 
 Defaults are Glitch 2's, and the OpenGlitch versions use the nearest match
 their controls allow. Two exceptions: TapeStop winds down across the whole
-region in both (Glitch 2 itself: a 1/4 note), and Reverser turns round
+region (Glitch 2 itself: a 1/4 note), and Reverser turns round
 halfway through the region (Glitch 2 itself: every 1/32, the same thing on a
 1/16 region).
 

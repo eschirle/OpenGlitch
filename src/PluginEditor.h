@@ -353,7 +353,7 @@ private:
     std::vector<std::unique_ptr<Selector>> selectors;
     GateStepsView gateSteps;
     juce::TextButton glitch2Button { "GLITCH 2" }, openGlitchButton { "OPENGLITCH" };
-    std::unique_ptr<juce::ParameterAttachment> versionAttachment;
+    std::unique_ptr<juce::ParameterAttachment> versionAttachment, tapeModeAttachment;
     bool showingGlitch2 = true;
     juce::Label title, blurb;
     juce::ComboBox modSyncBox;
