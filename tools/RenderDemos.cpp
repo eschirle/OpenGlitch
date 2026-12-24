@@ -86,7 +86,7 @@ void processChunk (HeavyHarness& h, const std::vector<float>& input, int start, 
                    std::vector<float>& out)
 {
     float inL[512], inR[512], outL[512], outR[512];
-    float* ins[2] = { inL, inR };
+    float* ins[4] = { inL, inR, inL, inR };
     float* outs[2] = { outL, outR };
     for (int done = 0; done < numSamples;)
     {

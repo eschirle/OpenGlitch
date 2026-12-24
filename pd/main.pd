@@ -1,7 +1,7 @@
 #N canvas 50 50 900 640 12;
 #X text 20 10 OpenGlitch Phase 2: 16-step glitch sequencer. glitch_clock broadcasts the per-step effect index \; all effects run in parallel and the selected one is gated in with a 5ms crossfade. Reader effects (tapestop \, retrigger \, shuffler \, reverser \, stretcher) tap the shared 10s capture buffers instead of taking direct input.;
-#X text 20 80 Effect indices: 0 dry \, 1 tapestop \, 2 modulator \, 3 retrigger \, 4 shuffler \, 5 reverser \, 6 crusher \, 7 gater \, 8 delay \, 9 stretcher.;
-#X obj 30 140 adc~;
+#X text 20 80 Effect indices: 0 dry \, 1 tapestop \, 2 modulator \, 3 retrigger \, 4 shuffler \, 5 reverser \, 6 crusher \, 7 gater \, 8 delay \, 9 stretcher. Inputs 3 and 4 feed only the dry path: JUCE plays the Glitch 2 versions of the effects there (src/Glitch2Engine.h) \, and the plain input the rest of the time.;
+#X obj 30 140 adc~ 1 2 3 4;
 #X obj 250 140 delwrite~ glitchbufL 10000;
 #X obj 470 140 delwrite~ glitchbufR 10000;
 #X obj 700 140 glitch_clock;
@@ -20,8 +20,8 @@
 #X obj 250 440 glitch_post;
 #X connect 2 0 3 0;
 #X connect 2 1 4 0;
-#X connect 2 0 6 0;
-#X connect 2 1 6 1;
+#X connect 2 2 6 0;
+#X connect 2 3 6 1;
 #X connect 2 0 7 0;
 #X connect 2 1 7 1;
 #X connect 2 0 8 0;

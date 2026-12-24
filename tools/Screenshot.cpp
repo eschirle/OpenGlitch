@@ -2,6 +2,7 @@
 // preview and document the UI (and usable from CI).
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "PluginEditor.h"
 #include "PluginProcessor.h"
 
 #include <array>
@@ -91,6 +92,11 @@ int main (int argc, char** argv)
         setParam ("seq_length", (float) length.getIntValue());
     }
 
+    // "--original" shows OpenGlitch's own version of the effects.
+    if (flag ("--original"))
+        for (int n = 1; n <= 9; ++n)
+            setParam (("fx" + juce::String (n) + "_engine").toRawUTF8(), 1.0f);
+
     processor.setPlayConfigDetails (2, 2, 48000.0, 512);
     processor.prepareToPlay (48000.0, 512);
     juce::AudioBuffer<float> audio (2, 512);
@@ -124,6 +130,10 @@ int main (int argc, char** argv)
                 return hit;
         return nullptr;
     };
+    // "--effect 7" picks the effect whose knobs show.
+    if (auto effect = option ("--effect"); effect.isNotEmpty())
+        if (auto* panel = findByID (*editor, "effectPanel"))
+            static_cast<EffectPanel*> (panel)->setEffect (effect.getIntValue());
     for (int a = 2; a < argc; ++a)
         if (juce::String (argv[a]) == "--about")
             if (auto* about = findByID (*editor, "aboutOverlay"))

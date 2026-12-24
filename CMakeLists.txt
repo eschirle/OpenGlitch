@@ -298,6 +298,7 @@ if(OPENGLITCH_BUILD_TESTS)
     juce_add_console_app(OpenGlitchTests PRODUCT_NAME "OpenGlitchTests")
     target_sources(OpenGlitchTests PRIVATE
         tests/DspEngineTests.cpp
+        tests/Glitch2EngineTests.cpp
         tests/LfoEngineTests.cpp
         tests/RegionsTests.cpp
         tests/HostSimTests.cpp

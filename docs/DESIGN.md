@@ -114,6 +114,39 @@ record into the active slot; shift-click a slot copies the current pattern
 there; `<` `>` rotate the grid within its length. Four factory templates
 (stutter, buildup, halftime wreck, ambient smear) sit on T1–T4.
 
+## Two versions of each effect
+
+Every effect also comes in a Glitch 2 version, for A/B comparison. The
+GLITCH 2 / OPENGLITCH switch in the knob panel (`fxN_engine`) picks which one
+plays; each has its own knobs, and shift-click switches all nine. All start
+on Glitch 2. Switching while the effect plays restarts it in the other
+version at once.
+
+The Glitch 2 versions live in `src/Glitch2Engine.h`: an independent C++
+implementation, not part of the Pd patch. The engine sits in front of the
+patch's dry path (inputs 3 and 4 of `main.pd`). It passes the input through
+untouched until a region triggers one of its effects, and the patch stays on
+dry meanwhile, so the step envelope and the master section apply to both
+versions. It has its own output strip (a four-pole filter with Glitch 2's
+default resonance and a Bandstop mode, on the same knobs) and its own 1 ms fades, so De-Click doesn't
+affect it.
+
+Its effects start clean at every trigger and know only the audio since then:
+a Shuffler region shorter than a slice, or a Delay region shorter than its
+time, changes nothing, and echoes end with the region. TapeStop and Stretcher
+regions can be 15 s long; the others have no limit.
+
+Defaults are Glitch 2's, and the OpenGlitch versions use the nearest match
+their controls allow. Two exceptions: TapeStop winds down across the whole
+region in both (Glitch 2 itself: a 1/4 note), and Reverser turns round
+halfway through the region (Glitch 2 itself: every 1/32, the same thing on a
+1/16 region).
+
+Chaos is rolled in the processor, not the patch, so that either version can
+play the random effect. LFO targets with a Glitch 2 counterpart (Mod Freq,
+Crush Rate, Crush Bits, Delay Feedback, Stretch Speed) move both versions;
+the other effect targets only move OpenGlitch's.
+
 ## Output stages
 
 Every effect has its own output strip — filter (Off/LP/HP/BP + freq), pan,

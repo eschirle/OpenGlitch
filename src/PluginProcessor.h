@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "Heavy_OpenGlitch.h"
+#include "Glitch2Engine.h"
 #include "LfoEngine.h"
 #include "Regions.h"
 
@@ -67,6 +68,14 @@ public:
     // Per-block output peak history for the LCD waveform (tearing is harmless).
     float getOutputPeak (int index) const noexcept { return outputPeaks[(size_t) index & 255]; }
     int getOutputPeakIndex() const noexcept { return outputPeakIndex.load (std::memory_order_relaxed); }
+
+    // Each effect comes in two versions for A/B comparison, picked by its
+    // "fxN_engine" parameter: the Pd one, or the Glitch 2 one (the default;
+    // see Glitch2Engine.h). Switching while the effect plays restarts it.
+    bool usesGlitch2 (int effect) const noexcept
+    {
+        return effect >= 1 && effect <= 9 && engineRaw[effect - 1]->load (std::memory_order_relaxed) < 0.5f;
+    }
 
     // Sequencer modes. Loop repeats the pattern (up to 4 bars); Song plays the
     // whole song, where every placed effect sounds exactly once, at its own
@@ -270,6 +279,27 @@ private:
     static void heavySendHook (HeavyContextInterface* context, const char* sendName,
                                hv_uint32_t sendHash, const HvMessage* msg);
 
+    // The Glitch 2 engine and its parameters.
+    enum G2Param { tapeDown, tapeUp, tapeMode, modFreq, modDepth, modOsc, modFm, modAttack, modRelease, modSpread,
+                   retrigStart, retrigEnd, retrigGlide, retrigDecay,
+                   shufMin, shufMax, shufFeel, shufChance, shufRange, shufRepeat, shufReverse,
+                   revTime, revA, revB, lofiFreq, lofiBits, lofiType, lofiFm, lofiAttack, lofiRelease,
+                   gateSmooth, gateStep, gateSteps, delayTime, delaySlew, delayFeedback, delaySend, delayReturn, delaySpread,
+                   strSpeed, strGrain, strSmooth, strJitter, strGm, strAttack, strRelease, numG2Params };
+    static const char* const g2Ids[numG2Params];
+    void updateG2Settings();
+    std::int32_t regionLimit (int effect, double bpm) const noexcept;
+    glitch2::Engine g2;
+    glitch2::Settings g2Settings;             // rebuilt every block
+    std::atomic<float>* engineRaw[9] = {};
+    std::atomic<float>* g2Raw[numG2Params] = {};
+    std::atomic<float>* gateLevelRaw[glitch2::maxGateSteps] = {};
+    int activeEffect = 0;       // audio thread: the last effect triggered
+    bool activeIsG2 = false;    // and which version it started in
+    float chaosNow = 0.0f;      // chaos with its LFO; rolled here, not in Pd
+    juce::Random chaosRng;
+    int lastSeed = -1;
+
     void pushChangedParameters();
     void pushTransport (int numSamples);
     void sendTick (int stepIndex, double delayMs);
@@ -357,7 +387,7 @@ private:
     // audio is bounced through this explicitly aligned scratch block.
     void ensureScratch (int numSamples);
     juce::HeapBlock<float> scratchAllocation;
-    float* scratch[4] = {}; // inL, inR, outL, outR
+    float* scratch[6] = {}; // inL, inR, outL, outR, and the Glitch 2 engine's L, R
     int scratchCapacity = 0;
 
     // Transport state. hostSyncActive: -1 unknown, 0 = JUCE-driven (always).

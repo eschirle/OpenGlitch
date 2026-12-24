@@ -68,6 +68,23 @@ static const char* effectBlurb (int effectIndex)
         default: return "Untouched audio. Drop an effect onto the timeline to glitch this spot.";
     }
 }
+
+static const char* glitch2Blurb (int effectIndex)
+{
+    switch (effectIndex)
+    {
+        case 1: return "Slows the tape on an S-curve. Region winds down across the whole region.";
+        case 2: return "Ring modulator with depth, its own tone, and pitch that follows the input level.";
+        case 3: return "Repeats the start of the region, gliding from one repeat length to another.";
+        case 4: return "Keeps replaying random slices from earlier in the region, so it needs one longer than a slice.";
+        case 5: return "Plays forwards to point B, then back to A, over and over. Time sets the distance.";
+        case 6: return "Lo-fi sampler: lower sample rate and bit depth. FM lets the input level push the rate.";
+        case 7: return "Steps through the levels you draw, gliding between them.";
+        case 8: return "Echoes with a gliding time. They stop with the region, so it needs one longer than TIME.";
+        case 9: return "Slows time with short grains and keeps the pitch.";
+        default: return "";
+    }
+}
 } // namespace glitch
 
 // ---------------------------------------------------------------------------
@@ -2125,8 +2142,66 @@ void SequencerBar::paint (juce::Graphics& g)
 // ---------------------------------------------------------------------------
 // EffectPanel
 // ---------------------------------------------------------------------------
+GateStepsView::GateStepsView (juce::AudioProcessorValueTreeState& state)
+{
+    for (int i = 0; i < glitch2::maxGateSteps; ++i)
+    {
+        auto* param = state.getParameter ("g2_gate_level_" + juce::String (i + 1));
+        jassert (param != nullptr);
+        attachments.push_back (std::make_unique<juce::ParameterAttachment> (*param, [this, i] (float v)
+        {
+            levels[(size_t) i] = v;
+            repaint();
+        }));
+        attachments.back()->sendInitialUpdate();
+    }
+    stepsAttachment = std::make_unique<juce::ParameterAttachment> (*state.getParameter ("g2_gate_steps"), [this] (float v)
+    {
+        steps = juce::jlimit (1, glitch2::maxGateSteps, juce::roundToInt (v));
+        repaint();
+    });
+    stepsAttachment->sendInitialUpdate();
+}
+
+void GateStepsView::paint (juce::Graphics& g)
+{
+    g.setColour (glitch::palette::cellOff);
+    g.fillRoundedRectangle (getLocalBounds().toFloat(), 3.0f);
+    const float w = (float) getWidth() / (float) steps, h = (float) getHeight() - 4.0f;
+    for (int i = 0; i < steps; ++i)
+    {
+        const float level = juce::jmax (2.0f, h * levels[(size_t) i]);
+        g.setColour (colour.withAlpha (levels[(size_t) i] > 0.0f ? 0.9f : 0.35f));
+        g.fillRect ((float) i * w + 1.0f, 2.0f + h - level, w - 2.0f, level);
+    }
+}
+
+void GateStepsView::setFrom (juce::Point<float> p)
+{
+    const int i = juce::jlimit (0, steps - 1, (int) (p.x / (float) getWidth() * (float) steps));
+    auto& attachment = *attachments[(size_t) i];
+    if (! touched[(size_t) i])
+    {
+        touched[(size_t) i] = true;
+        attachment.beginGesture();
+    }
+    float v = juce::jlimit (0.0f, 1.0f, 1.0f - (p.y - 2.0f) / ((float) getHeight() - 4.0f));
+    if (v < 0.04f) v = 0.0f; // the ends are easy to hit
+    if (v > 0.96f) v = 1.0f;
+    attachment.setValueAsPartOfGesture (v);
+}
+
+void GateStepsView::mouseDown (const juce::MouseEvent& e) { setFrom (e.position); }
+void GateStepsView::mouseDrag (const juce::MouseEvent& e) { setFrom (e.position); }
+void GateStepsView::mouseUp (const juce::MouseEvent&)
+{
+    for (size_t i = 0; i < touched.size(); ++i)
+        if (std::exchange (touched[i], false))
+            attachments[i]->endGesture();
+}
+
 EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
-    : stateRef (state)
+    : stateRef (state), gateSteps (state)
 {
     using namespace glitch::palette;
 
@@ -2167,6 +2242,69 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     knobsForEffect[9] = { addKnob (state, "fx_stretch_speed", "SPEED",
                                    "Playback speed. Half speed is an octave down.") };
 
+    // Glitch 2 versions
+    auto knob = [&] (const char* id, const char* name, const char* tip) { return addKnob (state, id, name, tip); };
+    const char* const envTips[2] = { "How quickly the level follower rises.", "How quickly the level follower falls." };
+    knobsForGlitch2[1] = { knob ("g2_tape_down", "SLOW DOWN", "How long the tape takes to stop. Region = the whole region."),
+                           knob ("g2_tape_up", "SPEED UP", "How long it takes to get back to speed (in the modes that start it).") };
+    selectorForGlitch2[1] = addSelector ("g2_tape_mode", "PLAY MODE", "What the tape does. Stop/Start and Start/Stop keep cycling.");
+    knobsForGlitch2[2] = { knob ("g2_mod_freq", "FREQ", "Oscillator frequency."),
+                           knob ("g2_mod_depth", "DEPTH", "How far the oscillator modulates the input. 100% is full ring modulation."),
+                           knob ("g2_mod_osc", "OSC VOL", "Mixes in the oscillator itself."),
+                           knob ("g2_mod_fm", "FM", "How far the input level pushes the frequency up or down."),
+                           knob ("g2_mod_attack", "ATTACK", envTips[0]),
+                           knob ("g2_mod_release", "RELEASE", envTips[1]),
+                           knob ("g2_mod_spread", "SPREAD", "Phase difference between left and right, up to 180 degrees.") };
+    knobsForGlitch2[3] = { knob ("g2_retrig_start", "INITIAL", "Length of the first repeat."),
+                           knob ("g2_retrig_end", "FINAL", "Length of the repeats once the transition is over."),
+                           knob ("g2_retrig_glide", "TRANSIT", "How long the change from INITIAL to FINAL takes."),
+                           knob ("g2_retrig_decay", "DECAY", "Fades the repeats out. At 100% they last a 1/16.") };
+    knobsForGlitch2[4] = { knob ("g2_shuf_min", "MIN", "Shortest slice."),
+                           knob ("g2_shuf_max", "MAX", "Longest slice."),
+                           knob ("g2_shuf_chance", "SHUFFLE", "Chance that a slice comes from earlier in the region."),
+                           knob ("g2_shuf_range", "RANGE", "How far back slices may come from."),
+                           knob ("g2_shuf_repeat", "REPEAT", "Chance that the last slice plays again."),
+                           knob ("g2_shuf_reverse", "REVERSE", "Chance that a slice plays backwards.") };
+    selectorForGlitch2[4] = addSelector ("g2_shuf_feel", "FEEL", "Straight, triplet or dotted slice lengths.");
+    knobsForGlitch2[5] = { knob ("g2_rev_time", "TIME", "Distance played before turning round. 1/2 region plays the first half, then plays it back in reverse."),
+                           knob ("g2_rev_a", "POINT A", "Where the backward pass turns round, as a share of TIME."),
+                           knob ("g2_rev_b", "POINT B", "Where the forward pass turns round, as a share of TIME.") };
+    knobsForGlitch2[6] = { knob ("g2_lofi_freq", "FREQ", "Sample rate, with no smoothing or anti-aliasing."),
+                           knob ("g2_lofi_bits", "BITS", "Bit depth. 13 leaves it alone."),
+                           knob ("g2_lofi_fm", "FM", "How far the input level pushes FREQ up or down."),
+                           knob ("g2_lofi_attack", "ATTACK", envTips[0]),
+                           knob ("g2_lofi_release", "RELEASE", envTips[1]) };
+    selectorForGlitch2[6] = addSelector ("g2_lofi_type", "TYPE", "Signed has a true zero; Unsigned doesn't, so quiet parts buzz.");
+    knobsForGlitch2[7] = { knob ("g2_gate_step", "STEP", "Length of one step."),
+                           knob ("g2_gate_steps", "STEPS", "How many steps before the levels repeat."),
+                           knob ("g2_gate_smooth", "SMOOTH", "How much of each step is spent gliding to its level.") };
+    knobsForGlitch2[8] = { knob ("g2_delay_time", "TIME", "Echo time."),
+                           knob ("g2_delay_slew", "SLEW", "How quickly the echo time follows a change; low values bend the pitch for longer."),
+                           knob ("g2_delay_feedback", "FEEDBACK", "How much of each echo repeats."),
+                           knob ("g2_delay_send", "SEND", "Level into the delay."),
+                           knob ("g2_delay_return", "RETURN", "Level of the echoes."),
+                           knob ("g2_delay_spread", "SPREAD", "Lengthens the echo time of one channel by up to half.") };
+    knobsForGlitch2[9] = { knob ("g2_str_speed", "SPEED", "How fast time passes. 100% is normal speed; pitch doesn't change."),
+                           knob ("g2_str_grain", "GRAIN", "Length of the grains."),
+                           knob ("g2_str_smooth", "SMOOTH", "How much of each grain is spent crossfading."),
+                           knob ("g2_str_jitter", "JITTER", "Random grain lengths, separately for left and right."),
+                           knob ("g2_str_gm", "GM", "How far the input level changes the grain length."),
+                           knob ("g2_str_attack", "ATTACK", envTips[0]),
+                           knob ("g2_str_release", "RELEASE", envTips[1]) };
+    gateSteps.setTooltip ("Level of each step. Drag across to draw.");
+    addChildComponent (gateSteps);
+
+    for (auto* b : { &glitch2Button, &openGlitchButton })
+    {
+        b->setTooltip ("A/B: plays this effect the way Glitch 2 does, or with OpenGlitch's own version. "
+                       "Each has its own controls. Shift-click switches all nine effects.");
+        b->setConnectedEdges (b == &glitch2Button ? juce::Button::ConnectedOnRight : juce::Button::ConnectedOnLeft);
+        b->onClick = [this, b] { chooseVersion (b == &glitch2Button); };
+        addAndMakeVisible (*b);
+    }
+    glitch2Button.setComponentID ("versionGlitch2");
+    openGlitchButton.setComponentID ("versionOpenGlitch");
+
     // The modulator gets a tempo-sync selector next to its frequency knob.
     if (auto* syncParam = dynamic_cast<juce::AudioParameterChoice*> (
             state.getParameter ("fx_mod_sync")))
@@ -2206,15 +2344,15 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
                          "the original's waveform-button row.");
     addAndMakeVisible (sweepBox);
 
-    static const char* const outNames[5] = { "FREQ", "PAN", "MIX", "GAIN", "SWP AMT" };
-    static const char* const outTips[5] = {
+    static const char* const outNames[numOutKnobs] = { "FREQ", "PAN", "MIX", "GAIN", "SWP AMT" };
+    static const char* const outTips[numOutKnobs] = {
         "Output filter cutoff for this effect's steps.",
         "Stereo position for this effect's steps.",
         "Wet/dry blend for this effect's steps.",
         "Level trim for this effect's steps.",
         "Sweep range in octaves. Negative sweeps downward."
     };
-    for (int k = 0; k < 5; ++k)
+    for (int k = 0; k < numOutKnobs; ++k)
     {
         outKnobs[k].slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         outKnobs[k].slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 62, 14);
@@ -2253,6 +2391,79 @@ EffectPanel::Knob* EffectPanel::addKnob (juce::AudioProcessorValueTreeState& sta
     return knobs.back().get();
 }
 
+EffectPanel::Selector* EffectPanel::addSelector (const char* paramID, const char* name, const char* tooltip)
+{
+    auto selector = std::make_unique<Selector>();
+    if (auto* param = dynamic_cast<juce::AudioParameterChoice*> (stateRef.getParameter (paramID)))
+        selector->box.addItemList (param->choices, 1);
+    selector->box.setTooltip (tooltip);
+    addChildComponent (selector->box);
+    selector->nameLabel.setText (name, juce::dontSendNotification);
+    selector->nameLabel.setFont (juce::Font (juce::FontOptions (12.5f)).boldened());
+    selector->nameLabel.setColour (juce::Label::textColourId, glitch::palette::textDim);
+    selector->nameLabel.setJustificationType (juce::Justification::centred);
+    addChildComponent (selector->nameLabel);
+    selector->attachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+        stateRef, paramID, selector->box);
+    selectors.push_back (std::move (selector));
+    return selectors.back().get();
+}
+
+void EffectPanel::chooseVersion (bool useGlitch2)
+{
+    const bool all = juce::ModifierKeys::currentModifiers.isShiftDown();
+    for (int n = 1; n <= 9; ++n)
+        if (all || n == currentEffect)
+            if (auto* param = stateRef.getParameter ("fx" + juce::String (n) + "_engine"))
+            {
+                param->beginChangeGesture();
+                param->setValueNotifyingHost (useGlitch2 ? 0.0f : 1.0f);
+                param->endChangeGesture();
+            }
+}
+
+// Swaps in the controls of the version that plays.
+void EffectPanel::showVersion (bool isGlitch2)
+{
+    showingGlitch2 = isGlitch2;
+    const auto colour = glitch::effectColour (currentEffect);
+    blurb.setText (isGlitch2 ? glitch::glitch2Blurb (currentEffect) : glitch::effectBlurb (currentEffect),
+                   juce::dontSendNotification);
+
+    for (auto& knob : knobs)
+    {
+        knob->slider.setVisible (false);
+        knob->nameLabel.setVisible (false);
+    }
+    for (auto* knob : (isGlitch2 ? knobsForGlitch2 : knobsForEffect)[(size_t) currentEffect])
+    {
+        knob->slider.setColour (juce::Slider::rotarySliderFillColourId, colour);
+        knob->slider.setVisible (true);
+        knob->nameLabel.setVisible (true);
+    }
+    for (auto& selector : selectors)
+    {
+        const bool shown = isGlitch2 && selector.get() == selectorForGlitch2[(size_t) currentEffect];
+        selector->box.setVisible (shown);
+        selector->nameLabel.setVisible (shown);
+    }
+    gateSteps.setColour (colour);
+    gateSteps.setVisible (isGlitch2 && currentEffect == 7);
+    modSyncBox.setVisible (! isGlitch2 && currentEffect == 2);
+    modSyncLabel.setVisible (! isGlitch2 && currentEffect == 2);
+    outModeBox.setItemEnabled (5, isGlitch2); // bandstop
+
+    for (auto* b : { &glitch2Button, &openGlitchButton })
+    {
+        const bool on = (b == &glitch2Button) == isGlitch2;
+        b->setColour (juce::TextButton::buttonColourId, on ? colour : glitch::palette::cellOff);
+        b->setColour (juce::TextButton::textColourOffId, on ? juce::Colours::black : glitch::palette::textDim);
+    }
+
+    resized();
+    repaint();
+}
+
 void EffectPanel::setEffect (int effectIndex)
 {
     currentEffect = juce::jlimit (1, 9, effectIndex);
@@ -2261,29 +2472,14 @@ void EffectPanel::setEffect (int effectIndex)
     title.setText (juce::String (glitch::effectName (currentEffect)).toUpperCase(),
                    juce::dontSendNotification);
     title.setColour (juce::Label::textColourId, colour);
-    blurb.setText (glitch::effectBlurb (currentEffect), juce::dontSendNotification);
-
-    for (auto& knob : knobs)
-    {
-        knob->slider.setVisible (false);
-        knob->nameLabel.setVisible (false);
-    }
-    for (auto* knob : knobsForEffect[(size_t) currentEffect])
-    {
-        knob->slider.setColour (juce::Slider::rotarySliderFillColourId, colour);
-        knob->slider.setVisible (true);
-        knob->nameLabel.setVisible (true);
-    }
-    modSyncBox.setVisible (currentEffect == 2);
-    modSyncLabel.setVisible (currentEffect == 2);
 
     // Rebind the OUTPUT strip to this effect's parameters.
     const auto pid = [this] (const char* s) { return "fx" + juce::String (currentEffect) + "_" + s; };
     outModeAttachment.reset();
     outModeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
         stateRef, pid ("post_mode"), outModeBox);
-    static const char* const outIds[5] = { "post_freq", "pan", "mix", "gain", "sweep_amt" };
-    for (int k = 0; k < 5; ++k)
+    static const char* const outIds[numOutKnobs] = { "post_freq", "pan", "mix", "gain", "sweep_amt" };
+    for (int k = 0; k < numOutKnobs; ++k)
     {
         outKnobs[k].attachment.reset();
         outKnobs[k].slider.setColour (juce::Slider::rotarySliderFillColourId, colour);
@@ -2294,25 +2490,44 @@ void EffectPanel::setEffect (int effectIndex)
     sweepAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
         stateRef, pid ("sweep_shape"), sweepBox);
 
-    resized();
-    repaint();
+    versionAttachment.reset();
+    versionAttachment = std::make_unique<juce::ParameterAttachment> (
+        *stateRef.getParameter (pid ("engine")), [this] (float v) { showVersion (v < 0.5f); });
+    versionAttachment->sendInitialUpdate();
 }
 
 void EffectPanel::resized()
 {
-    title.setBounds (56, 8, 220, 24);
+    title.setBounds (56, 8, 126, 24);
+    glitch2Button.setBounds (186, 9, 82, 22);
+    openGlitchButton.setBounds (268, 9, 98, 22);
     blurb.setFont (juce::Font (juce::FontOptions (13.5f)));
     blurb.setBounds (14, 30, getWidth() - 28, 30);
 
     int x = 10;
-    const int knobW = 84;
     const int top = 62;
-    for (auto* knob : knobsForEffect[(size_t) currentEffect])
+    const auto& shown = (showingGlitch2 ? knobsForGlitch2 : knobsForEffect)[(size_t) currentEffect];
+    auto* selector = showingGlitch2 ? selectorForGlitch2[(size_t) currentEffect] : nullptr;
+    // Up to eight controls share the row, so they shrink to fit. A selector
+    // that doesn't fit beside full-size knobs takes 78 pixels.
+    const int room = getWidth() - 20 - (selector != nullptr ? 82 : 0) - (gateSteps.isVisible() ? 150 : 0);
+    const int knobW = juce::jmin (84, room / juce::jmax (1, (int) shown.size()) - (shown.size() > 4 ? 0 : 4));
+    const float nameHeight = knobW >= 70 ? 13.5f : knobW >= 50 ? 11.0f : 10.0f;
+    for (auto* knob : shown)
     {
+        knob->nameLabel.setFont (juce::Font (juce::FontOptions (nameHeight)).boldened());
+        knob->nameLabel.setBorderSize ({});
         knob->nameLabel.setBounds (x, top, knobW, 14);
+        knob->slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, juce::jmin (78, knobW), 16);
         knob->slider.setBounds (x, top + 14, knobW, 84);
-        x += knobW + 4;
+        x += knobW + (shown.size() > 4 ? 0 : 4);
     }
+    if (selector != nullptr)
+    {
+        selector->nameLabel.setBounds (x + 2, top, 78, 14);
+        selector->box.setBounds (x + 2, top + 32, 78, 22);
+    }
+    gateSteps.setBounds (x + 6, top + 6, getWidth() - x - 16, 82);
     modSyncLabel.setBounds (x + 6, top, 90, 14);
     modSyncBox.setBounds (x + 6, top + 20, 90, 22);
 
@@ -2322,7 +2537,7 @@ void EffectPanel::resized()
     sweepLabel.setBounds (14, outTop + 42, 84, 12);
     sweepBox.setBounds (14, outTop + 55, 84, 21);
     int ox = 106;
-    for (int k = 0; k < 5; ++k)
+    for (int k = 0; k < numOutKnobs; ++k)
     {
         outKnobs[k].label.setBounds (ox, outTop, 52, 13);
         outKnobs[k].slider.setBounds (ox, outTop + 13, 52, getHeight() - outTop - 18);
@@ -2889,6 +3104,7 @@ EditorContent::EditorContent (OpenGlitchAudioProcessor& p)
 {
     addAndMakeVisible (timelineView);
     addAndMakeVisible (sequencerBar);
+    effectPanel.setComponentID ("effectPanel");
     addAndMakeVisible (effectPanel);
     addAndMakeVisible (lfoPanel);
     addAndMakeVisible (masterPanel);

@@ -53,6 +53,122 @@ std::unique_ptr<juce::AudioParameterInt> makeInt (const char* id, const char* na
 }
 } // namespace
 
+// The Glitch 2 versions' own parameters, at Glitch 2's defaults, and the
+// switch between the two versions of each effect.
+static std::unique_ptr<juce::AudioProcessorParameterGroup> createGlitch2Group (const juce::StringArray& effectNames)
+{
+    auto group = std::make_unique<juce::AudioProcessorParameterGroup> ("glitch2", "Glitch 2", "|");
+    for (int n = 1; n <= 9; ++n)
+        group->addChild (std::make_unique<juce::AudioParameterChoice> (
+            juce::ParameterID ("fx" + juce::String (n) + "_engine", 1), effectNames[n] + " Version",
+            juce::StringArray { "Glitch 2", "OpenGlitch" }, 0));
+
+    auto percent = [&] (const char* id, const char* name, float initial, float min = 0.0f)
+    {
+        group->addChild (std::make_unique<juce::AudioParameterFloat> (
+            juce::ParameterID (id, 1), juce::String ("G2 ") + name,
+            juce::NormalisableRange<float> (min, 1.0f), initial, percentAttributes()));
+    };
+    auto choice = [&] (const char* id, const char* name, const juce::StringArray& items, int initial)
+    {
+        group->addChild (std::make_unique<juce::AudioParameterChoice> (
+            juce::ParameterID (id, 1), juce::String ("G2 ") + name, items, initial));
+    };
+    auto note = [&] (const char* id, const char* name, const glitch2::NoteList& notes, const char* initial)
+    {
+        juce::StringArray items;
+        for (const auto& n : notes)
+            items.add (n.name);
+        choice (id, name, items, glitch2::indexOf (notes, initial));
+    };
+    auto number = [&] (const char* id, const char* name, float min, float max, float initial, float centre, const char* label, int decimals)
+    {
+        juce::NormalisableRange<float> range (min, max);
+        if (centre > min)
+            range.setSkewForCentre (centre);
+        group->addChild (std::make_unique<juce::AudioParameterFloat> (
+            juce::ParameterID (id, 1), juce::String ("G2 ") + name, range, initial,
+            juce::AudioParameterFloatAttributes().withLabel (label).withStringFromValueFunction (
+                [decimals] (float v, int) { return juce::String (v, decimals); })));
+    };
+    auto followerTimes = [&] (const char* attackId, const char* releaseId, const juce::String& name)
+    {
+        number (attackId, (name + " Env Attack").toRawUTF8(), 0.5f, 250.0f, 2.5f, 20.0f, "ms", 1);
+        number (releaseId, (name + " Env Release").toRawUTF8(), 0.5f, 250.0f, 25.0f, 20.0f, "ms", 1);
+    };
+
+    note ("g2_tape_down", "Tape Slow Down", glitch2::tapeNotes(), "Region"); // Glitch 2 itself: 1/4
+    note ("g2_tape_up", "Tape Speed Up", glitch2::tapeNotes(), "1/1");
+    choice ("g2_tape_mode", "Tape Play Mode", { "Stop/Start", "Stop", "Start/Stop", "Start" }, 1);
+
+    number ("g2_mod_freq", "Mod Frequency", 1.0f, 5000.0f, 440.0f, 200.0f, "Hz", 0);
+    percent ("g2_mod_depth", "Mod Depth", 1.0f);
+    percent ("g2_mod_osc", "Mod Osc Volume", 0.0f);
+    number ("g2_mod_fm", "Mod FM Depth", -5000.0f, 5000.0f, 0.0f, -5000.0f, "Hz", 0);
+    followerTimes ("g2_mod_attack", "g2_mod_release", "Mod");
+    percent ("g2_mod_spread", "Mod Spread", 0.0f, -1.0f);
+
+    note ("g2_retrig_start", "Retrig Initial", glitch2::retrigNotes(), "1/64");
+    note ("g2_retrig_end", "Retrig Final", glitch2::retrigNotes(), "1/16");
+    note ("g2_retrig_glide", "Retrig Transition", glitch2::retrigGlide(), "1/4");
+    percent ("g2_retrig_decay", "Retrig Decay", 0.0f);
+
+    const juce::StringArray sliceSizes { "1/4", "1/8", "1/16", "1/32", "1/64", "1/128", "1/256" };
+    choice ("g2_shuf_min", "Shuffle Min Slice", sliceSizes, 2);
+    choice ("g2_shuf_max", "Shuffle Max Slice", sliceSizes, 0);
+    choice ("g2_shuf_feel", "Shuffle Feel", { "Straight", "Triplet", "Dotted" }, 0);
+    percent ("g2_shuf_chance", "Shuffle Chance", 1.0f);
+    group->addChild (makeInt ("g2_shuf_range", "G2 Shuffle Range", 1, 8, 2, "beats"));
+    percent ("g2_shuf_repeat", "Shuffle Repeat", 0.0f);
+    percent ("g2_shuf_reverse", "Shuffle Reverse", 0.0f);
+
+    // Glitch 2 itself: 1/32, which is half of a 1/16 region. Half the region
+    // is the same thing there, and still sounds like a reverse on longer ones.
+    note ("g2_rev_time", "Reverse Time", glitch2::reverseNotes(), "1/2 region");
+    percent ("g2_rev_a", "Reverse Point A", 0.0f);
+    percent ("g2_rev_b", "Reverse Point B", 1.0f);
+
+    number ("g2_lofi_freq", "Lofi Frequency", 1.0f, 22050.0f, 11025.0f, 2500.0f, "Hz", 0);
+    number ("g2_lofi_bits", "Lofi Bits", 1.0f, 13.0f, 8.0f, 0.0f, "bits", 1);
+    choice ("g2_lofi_type", "Lofi Type", { "Signed", "Unsigned" }, 0);
+    number ("g2_lofi_fm", "Lofi FM Depth", -10000.0f, 10000.0f, 0.0f, -10000.0f, "Hz", 0);
+    followerTimes ("g2_lofi_attack", "g2_lofi_release", "Lofi");
+
+    percent ("g2_gate_smooth", "Gate Smoothing", 0.05f);
+    note ("g2_gate_step", "Gate Step Time", glitch2::stepNotes(), "1/32");
+    group->addChild (makeInt ("g2_gate_steps", "G2 Gate Steps", 2, glitch2::maxGateSteps, 8, ""));
+    for (int i = 1; i <= glitch2::maxGateSteps; ++i)
+        percent (("g2_gate_level_" + juce::String (i)).toRawUTF8(), ("Gate Level " + juce::String (i)).toRawUTF8(),
+                 (i & 1) != 0 ? 1.0f : 0.0f);
+
+    note ("g2_delay_time", "Delay Time", glitch2::stepNotes(), "1/16");
+    percent ("g2_delay_slew", "Delay Slew", 0.5f);
+    percent ("g2_delay_feedback", "Delay Feedback", 0.5f);
+    percent ("g2_delay_send", "Delay Send", 0.5f);
+    percent ("g2_delay_return", "Delay Return", 1.0f);
+    percent ("g2_delay_spread", "Delay Spread", 0.0f, -1.0f);
+
+    percent ("g2_str_speed", "Stretch Speed", 0.25f);
+    number ("g2_str_grain", "Stretch Grain", 1.0f, 100.0f, 25.0f, 0.0f, "ms", 1);
+    percent ("g2_str_smooth", "Stretch Smoothing", 0.5f);
+    percent ("g2_str_jitter", "Stretch Jitter", 0.0f);
+    number ("g2_str_gm", "Stretch GM Depth", -50.0f, 50.0f, 0.0f, -50.0f, "ms", 1);
+    followerTimes ("g2_str_attack", "g2_str_release", "Stretch");
+    return group;
+}
+
+const char* const OpenGlitchAudioProcessor::g2Ids[numG2Params] = {
+    "g2_tape_down", "g2_tape_up", "g2_tape_mode", "g2_mod_freq", "g2_mod_depth", "g2_mod_osc", "g2_mod_fm",
+    "g2_mod_attack", "g2_mod_release", "g2_mod_spread",
+    "g2_retrig_start", "g2_retrig_end", "g2_retrig_glide", "g2_retrig_decay",
+    "g2_shuf_min", "g2_shuf_max", "g2_shuf_feel", "g2_shuf_chance", "g2_shuf_range", "g2_shuf_repeat", "g2_shuf_reverse",
+    "g2_rev_time", "g2_rev_a", "g2_rev_b",
+    "g2_lofi_freq", "g2_lofi_bits", "g2_lofi_type", "g2_lofi_fm", "g2_lofi_attack", "g2_lofi_release",
+    "g2_gate_smooth", "g2_gate_step", "g2_gate_steps",
+    "g2_delay_time", "g2_delay_slew", "g2_delay_feedback", "g2_delay_send", "g2_delay_return", "g2_delay_spread",
+    "g2_str_speed", "g2_str_grain", "g2_str_smooth", "g2_str_jitter", "g2_str_gm", "g2_str_attack", "g2_str_release"
+};
+
 juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::createParameterLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
@@ -99,9 +215,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::cr
         const auto pname = [&] (const char* s) { return effectNames[n] + " " + s; };
         post->addChild (std::make_unique<juce::AudioParameterChoice> (
             juce::ParameterID (pid ("post_mode"), 1), pname ("Filter"),
-            juce::StringArray { "Off", "Lowpass", "Highpass", "Bandpass" }, 0));
+            juce::StringArray { "Off", "Lowpass", "Highpass", "Bandpass", "Bandstop" }, 0)); // bandstop: Glitch 2 only
         post->addChild (makeHz (pid ("post_freq").toRawUTF8(), pname ("Filter Freq").toRawUTF8(),
-                                100.0f, 20000.0f, 2000.0f, 2000.0f));
+                                100.0f, 20000.0f, 1840.0f, 2000.0f));
         post->addChild (std::make_unique<juce::AudioParameterFloat> (
             juce::ParameterID (pid ("pan"), 1), pname ("Pan"),
             juce::NormalisableRange<float> (-1.0f, 1.0f), 0.0f,
@@ -124,31 +240,35 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::cr
     }
     layout.add (std::move (post));
 
+    // Defaults match the Glitch 2 versions where the controls allow, so
+    // switching between the two starts from a similar sound. TapeStop keeps
+    // its own: both versions wind down across the whole region.
     auto effects = std::make_unique<juce::AudioProcessorParameterGroup> ("effects", "Effects", "|");
     effects->addChild (makeFloat ("fx_tapestop_speed", "Tape Stop Speed", 0.1f, 4.0f, 1.0f, 1.0f, "x step"));
-    effects->addChild (makeHz ("fx_mod_freq", "Mod Frequency", 1.0f, 4000.0f, 150.0f, 200.0f));
+    effects->addChild (makeHz ("fx_mod_freq", "Mod Frequency", 1.0f, 4000.0f, 440.0f, 200.0f));
     effects->addChild (makeInt ("fx_retrigger_rate", "Retrigger Slices", 1, 8, 4, "per step"));
     effects->addChild (makeFloat ("fx_retrigger_pitch", "Retrigger Pitch", 0.25f, 2.0f, 1.0f, 1.0f, "x"));
-    effects->addChild (makeInt ("fx_shuffle_range", "Shuffle Range", 1, 8, 4, "steps"));
+    effects->addChild (makeInt ("fx_shuffle_range", "Shuffle Range", 1, 8, 8, "steps"));
     effects->addChild (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID ("fx_rev_left", 1), "Reverse Left",
         juce::NormalisableRange<float> (0.0f, 1.0f), 1.0f, percentAttributes()));
     effects->addChild (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID ("fx_rev_right", 1), "Reverse Right",
         juce::NormalisableRange<float> (0.0f, 1.0f), 1.0f, percentAttributes()));
-    effects->addChild (makeHz ("fx_crush_rate", "Crush Rate", 200.0f, 20000.0f, 2500.0f, 2500.0f));
-    effects->addChild (makeFloat ("fx_crush_drive", "Crush Drive", 1.0f, 10.0f, 2.0f, 0.0f, "x"));
-    effects->addChild (makeInt ("fx_crush_bits", "Crush Bits", 1, 16, 16, "bits"));
-    effects->addChild (makeInt ("fx_gate_rate", "Gate Rate", 1, 16, 4, "per step"));
+    effects->addChild (makeHz ("fx_crush_rate", "Crush Rate", 200.0f, 20000.0f, 11025.0f, 2500.0f));
+    effects->addChild (makeFloat ("fx_crush_drive", "Crush Drive", 1.0f, 10.0f, 1.0f, 0.0f, "x"));
+    effects->addChild (makeInt ("fx_crush_bits", "Crush Bits", 1, 16, 8, "bits"));
+    effects->addChild (makeInt ("fx_gate_rate", "Gate Rate", 1, 16, 1, "per step"));
     effects->addChild (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID ("fx_gate_duty", 1), "Gate Duty",
         juce::NormalisableRange<float> (0.05f, 0.95f), 0.5f, percentAttributes()));
-    effects->addChild (makeFloat ("fx_delay_div", "Delay Time", 0.25f, 4.0f, 0.75f, 1.0f, "x step"));
+    effects->addChild (makeFloat ("fx_delay_div", "Delay Time", 0.25f, 4.0f, 1.0f, 1.0f, "x step"));
     effects->addChild (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID ("fx_delay_feedback", 1), "Delay Feedback",
-        juce::NormalisableRange<float> (0.0f, 0.95f), 0.55f, percentAttributes()));
-    effects->addChild (makeFloat ("fx_stretch_speed", "Stretch Speed", 0.1f, 1.0f, 0.5f, 0.0f, "x"));
+        juce::NormalisableRange<float> (0.0f, 0.95f), 0.5f, percentAttributes()));
+    effects->addChild (makeFloat ("fx_stretch_speed", "Stretch Speed", 0.1f, 1.0f, 0.25f, 0.0f, "x"));
     layout.add (std::move (effects));
+    layout.add (createGlitch2Group (effectNames));
 
     auto master = std::make_unique<juce::AudioProcessorParameterGroup> ("master", "Master", "|");
     master->addChild (makeFloat ("master_drive", "Drive", 1.0f, 10.0f, 1.0f, 0.0f, "x"));
@@ -291,6 +411,15 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
     for (int k = 0; k < 5; ++k)
         postHash[k] = hv_stringToHash (postReceivers[k]);
     seedRaw = apvts.getRawParameterValue ("seq_seed");
+    for (int n = 0; n < 9; ++n)
+        engineRaw[n] = apvts.getRawParameterValue ("fx" + juce::String (n + 1) + "_engine");
+    for (int i = 0; i < numG2Params; ++i)
+    {
+        g2Raw[i] = apvts.getRawParameterValue (g2Ids[i]);
+        jassert (g2Raw[i] != nullptr);
+    }
+    for (int i = 0; i < glitch2::maxGateSteps; ++i)
+        gateLevelRaw[i] = apvts.getRawParameterValue ("g2_gate_level_" + juce::String (i + 1));
     for (int n = 0; n < 9; ++n)
     {
         sweepRaw[n][0] = apvts.getRawParameterValue ("fx" + juce::String (n + 1) + "_sweep_shape");
@@ -439,6 +568,11 @@ void OpenGlitchAudioProcessor::randomizeFxKnobs()
     for (int n = 1; n <= 9; ++n)
         for (auto* s : postIds)
             ids.add ("fx" + juce::String (n) + "_" + s);
+    // Both versions of every effect roll; which one plays is left alone.
+    for (auto* id : g2Ids)
+        ids.add (id);
+    for (int i = 1; i <= glitch2::maxGateSteps; ++i)
+        ids.add ("g2_gate_level_" + juce::String (i));
 
     for (const auto& id : ids)
     {
@@ -449,6 +583,8 @@ void OpenGlitchAudioProcessor::randomizeFxKnobs()
             v = 0.4f + v * 0.35f; // 0.8x..1.5x — never silence a step
         else if (id.endsWith ("_mix"))
             v = 0.5f + v * 0.5f;
+        else if (id == "g2_delay_feedback")
+            v *= 0.9f; // no endless echoes
         p->setValueNotifyingHost (v);
     }
 }
@@ -775,9 +911,7 @@ void OpenGlitchAudioProcessor::setManualMeter (glitch::Meter m) noexcept
 
 std::int32_t OpenGlitchAudioProcessor::getMaxRegionTicks (int effect) const noexcept
 {
-    return glitch::maxRegionTicks (effect, (double) displayBpm.load (std::memory_order_relaxed),
-                                   (double) tapestopSpeedRaw->load (std::memory_order_relaxed),
-                                   (double) stretchSpeedRaw->load (std::memory_order_relaxed));
+    return regionLimit (effect, (double) displayBpm.load (std::memory_order_relaxed));
 }
 
 std::vector<int> OpenGlitchAudioProcessor::getLoopCells() const
@@ -885,6 +1019,11 @@ void OpenGlitchAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
     for (auto& link : paramLinks)
         link.lastSent = std::numeric_limits<float>::quiet_NaN();
 
+    g2.prepare (sampleRate);
+    activeEffect = 0;
+    activeIsG2 = false;
+    lastSeed = -1;
+
     hostSyncActive = -1;
     standalonePpq = 0.0;
     lastSentBpm = 0.0;
@@ -911,10 +1050,10 @@ void OpenGlitchAudioProcessor::ensureScratch (int numSamples)
         return;
 
     const int channelLength = (numSamples + 7) & ~7; // keep each channel a SIMD multiple
-    scratchAllocation.malloc ((size_t) channelLength * 4 + 8);
+    scratchAllocation.malloc ((size_t) channelLength * 6 + 8);
     auto* base = reinterpret_cast<float*> (
         (reinterpret_cast<std::uintptr_t> (scratchAllocation.get()) + 31u) & ~std::uintptr_t (31));
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 6; ++i)
         scratch[i] = base + (size_t) i * (size_t) channelLength;
     scratchCapacity = numSamples;
 }
@@ -1039,14 +1178,115 @@ void OpenGlitchAudioProcessor::updateLfos (int numSamples)
     lfoValueA[1].store ((float) v2, std::memory_order_relaxed);
 }
 
+void OpenGlitchAudioProcessor::updateG2Settings()
+{
+    const int seed = (int) std::lround (seedRaw->load (std::memory_order_relaxed));
+    if (seed != lastSeed)
+    {
+        lastSeed = seed;
+        const int s = seed > 0 ? seed : 1 + juce::Random::getSystemRandom().nextInt (1 << 20);
+        chaosRng.setSeed (s);
+        g2.seed ((std::uint32_t) s);
+    }
+
+    auto value = [this] (G2Param p) { return (double) g2Raw[p]->load (std::memory_order_relaxed); };
+    auto index = [&] (G2Param p) { return (int) std::lround (value (p)); };
+    auto beats = [&] (G2Param p, const glitch2::NoteList& notes)
+    {
+        return notes[(size_t) juce::jlimit (0, (int) notes.size() - 1, index (p))].beats;
+    };
+    // The LFO targets that have a Glitch 2 counterpart move it too.
+    auto modulated = [&] (G2Param p, lfo::Target target, double min, double max)
+    {
+        const double v = value (p);
+        return juce::exactlyEqual (modContrib[target], 0.0f) ? v
+            : juce::jlimit (min, max, (double) lfo::applyMod (target, (float) v, (double) modContrib[target]));
+    };
+
+    auto& s = g2Settings;
+    s.tapeDown = beats (tapeDown, glitch2::tapeNotes());
+    s.tapeUp = beats (tapeUp, glitch2::tapeNotes());
+    s.tapeMode = index (tapeMode);
+    s.modFreq = modulated (modFreq, lfo::modFreq, 1.0, 5000.0);
+    s.modDepth = value (modDepth);
+    s.modOsc = value (modOsc);
+    s.modFm = value (modFm);
+    s.modAttack = value (modAttack);
+    s.modRelease = value (modRelease);
+    s.modSpread = value (modSpread);
+    s.retrigStart = beats (retrigStart, glitch2::retrigNotes());
+    s.retrigEnd = beats (retrigEnd, glitch2::retrigNotes());
+    s.retrigGlide = beats (retrigGlide, glitch2::retrigGlide());
+    s.retrigDecay = value (retrigDecay);
+    s.shufMin = index (shufMin) + 2; // "1/4" is 2 to the power of 2
+    s.shufMax = index (shufMax) + 2;
+    s.shufFeel = index (shufFeel);
+    s.shufChance = value (shufChance);
+    s.shufRange = value (shufRange);
+    s.shufRepeat = value (shufRepeat);
+    s.shufReverse = value (shufReverse);
+    s.revTime = beats (revTime, glitch2::reverseNotes());
+    s.revA = value (revA);
+    s.revB = value (revB);
+    s.lofiFreq = modulated (lofiFreq, lfo::crushRate, 1.0, 22050.0);
+    s.lofiBits = modulated (lofiBits, lfo::crushBits, 1.0, 13.0);
+    s.lofiUnsigned = index (lofiType) == 1;
+    s.lofiFm = value (lofiFm);
+    s.lofiAttack = value (lofiAttack);
+    s.lofiRelease = value (lofiRelease);
+    s.gateSmooth = value (gateSmooth);
+    s.gateStep = beats (gateStep, glitch2::stepNotes());
+    s.gateSteps = index (gateSteps);
+    for (size_t i = 0; i < s.gateLevels.size(); ++i)
+        s.gateLevels[i] = gateLevelRaw[i]->load (std::memory_order_relaxed);
+    s.delayTime = beats (delayTime, glitch2::stepNotes());
+    s.delaySlew = value (delaySlew);
+    s.delayFeedback = modulated (delayFeedback, lfo::delayFeedback, 0.0, 1.0);
+    s.delaySend = value (delaySend);
+    s.delayReturn = value (delayReturn);
+    s.delaySpread = value (delaySpread);
+    s.strSpeed = modulated (strSpeed, lfo::stretchSpeed, 0.0, 1.0);
+    s.strGrain = value (strGrain);
+    s.strSmooth = value (strSmooth);
+    s.strJitter = value (strJitter);
+    s.strGm = value (strGm);
+    s.strAttack = value (strAttack);
+    s.strRelease = value (strRelease);
+
+    for (int n = 1; n <= 9; ++n)
+    {
+        auto raw = [this, n] (int k) { return (double) postRaw[n - 1][k]->load (std::memory_order_relaxed); };
+        auto& strip = s.strip[(size_t) n];
+        strip.filter = (int) std::lround (raw (0));
+        strip.freq = juce::jlimit (100.0, 20000.0, raw (1) * (n == activePostEffect ? (double) postSweepFactor : 1.0));
+        strip.pan = raw (2);
+        strip.mix = raw (3);
+        strip.gain = raw (4);
+    }
+}
+
+std::int32_t OpenGlitchAudioProcessor::regionLimit (int effect, double bpm) const noexcept
+{
+    // Glitch 2's tape is as long as its recording; its other effects reuse
+    // what they have, however long the region.
+    if (usesGlitch2 (effect))
+        return effect == 1 || effect == 9
+            ? (std::int32_t) (glitch2::tapeSeconds * 1000.0 / (15000.0 / juce::jmax (1.0, bpm)) * glitch::ticksPerSixteenth)
+            : 0;
+    return glitch::maxRegionTicks (effect, bpm, (double) tapestopSpeedRaw->load (std::memory_order_relaxed),
+                                   (double) stretchSpeedRaw->load (std::memory_order_relaxed));
+}
+
 void OpenGlitchAudioProcessor::pushPostParameters()
 {
     // Live knob tweaks of the currently sounding effect stream immediately.
-    if (activePostEffect < 1)
+    if (activePostEffect < 1 || activeIsG2) // the Glitch 2 engine has its own strip
         return;
     for (int k = 0; k < 5; ++k)
     {
         float v = postRaw[activePostEffect - 1][k]->load (std::memory_order_relaxed);
+        if (k == 0 && v > 3.5f)
+            v = 0.0f; // the Pd strip has no bandstop
         if (k == 1) // filter freq rides the sweep envelope
             v = juce::jlimit (100.0f, 20000.0f, v * postSweepFactor);
         if (! juce::exactlyEqual (v, lastSentPost[k]))
@@ -1079,6 +1319,12 @@ void OpenGlitchAudioProcessor::pushChangedParameters()
 
         if (link.modTarget != lfo::off)
             v = lfo::applyMod (link.modTarget, v, (double) modContrib[link.modTarget]);
+
+        if (link.modTarget == lfo::chaos)
+        {
+            chaosNow = v;
+            v = 0.0f; // the patch must not roll its own
+        }
 
         // The bits knob (possibly LFO-modulated above) becomes the quantiser
         // level count Pd actually consumes.
@@ -1198,6 +1444,13 @@ void OpenGlitchAudioProcessor::pushTransport (int numSamples)
             resetScheduler();
         }
 
+        // So does switching the version of the effect that is playing: A/B at once.
+        if (activeEffect > 0 && usesGlitch2 (activeEffect) != activeIsG2)
+        {
+            activeEffect = 0;
+            resetScheduler();
+        }
+
         constexpr long long T = glitch::ticksPerSixteenth;
         const glitch::Region* regions = songMode ? songSnap.items.data() : loopSnap.items.data();
         const int regionCount = songMode ? songSnap.count : loopSnap.count;
@@ -1220,8 +1473,7 @@ void OpenGlitchAudioProcessor::pushTransport (int numSamples)
         // tempo or a knob turned later can stretch one past it).
         std::array<long long, 10> maxTicks {};
         for (int fx = 1; fx <= 9; ++fx)
-            maxTicks[(size_t) fx] = glitch::maxRegionTicks (fx, bpm, (double) tapestopSpeedRaw->load(),
-                                                            (double) stretchSpeedRaw->load());
+            maxTicks[(size_t) fx] = regionLimit (fx, bpm);
         auto heardEnd = [&] (const glitch::Region& r)
         {
             long long end = songMode ? (long long) r.end() : juce::jmin ((long long) r.end(), loopTicks);
@@ -1267,6 +1519,14 @@ void OpenGlitchAudioProcessor::pushTransport (int numSamples)
                 spanEnd = (double) ((t / T + 1) * T);
             }
 
+            // Chaos sometimes swaps in a random effect. Rolled here rather than
+            // in the patch, so that either version of the effect can play it.
+            if (chaosNow > 0.0f && chaosRng.nextFloat() < chaosNow)
+            {
+                v = chaosRng.nextInt ({ 1, 10 });
+                triggerPos = pos;
+            }
+
             // Scheduled at the same offset as its tick so paired values stay
             // coherent even with several boundaries inside one block.
             const double span = juce::jmax (1.0 / (double) T, (spanEnd - (double) t) / (double) T);
@@ -1274,6 +1534,7 @@ void OpenGlitchAudioProcessor::pushTransport (int numSamples)
 
             // Snap the shared output stage to the firing effect's stored
             // settings (neutral for dry; ties keep the previous settings).
+            const bool g2Plays = usesGlitch2 (v);
             if (v != tieValue)
             {
                 sweepSpanStart = triggerPos;
@@ -1282,8 +1543,10 @@ void OpenGlitchAudioProcessor::pushTransport (int numSamples)
                 const int effect = (v >= 1 && v <= 9) ? v : 0;
                 for (int k = 0; k < 5; ++k)
                 {
-                    float pv = effect > 0 ? postRaw[effect - 1][k]->load() : neutral[k];
-                    if (k == 1 && effect > 0)
+                    float pv = effect > 0 && ! g2Plays ? postRaw[effect - 1][k]->load() : neutral[k];
+                    if (k == 0 && pv > 3.5f)
+                        pv = 0.0f; // the Pd strip has no bandstop
+                    if (k == 1 && effect > 0 && ! g2Plays)
                     {
                         // freq leaves the gate already at the sweep's start value
                         const int shape = (int) std::lround (sweepRaw[effect - 1][0]->load());
@@ -1296,12 +1559,19 @@ void OpenGlitchAudioProcessor::pushTransport (int numSamples)
                     lastSentPost[k] = pv;
                 }
                 activePostEffect = effect;
+
+                // A Glitch 2 effect plays in the engine in front of the
+                // patch's dry path, so the patch itself stays dry. Offsets
+                // are cut to whole samples as Heavy does.
+                activeEffect = effect;
+                activeIsG2 = g2Plays;
+                g2.trigger (g2Plays ? effect : 0, span * 15.0 / bpm * sr, (int) (delayMs * 0.001 * sr));
             }
 
             // The step value goes first on host_fx; a tick index of 16+ tells
             // the patch to use it instead of its own 16-step table. The index
             // itself is what the playhead reports back (step, or song 16th).
-            hv_sendMessageToReceiverV (heavy.get(), fxHash, delayMs, "f", (double) v);
+            hv_sendMessageToReceiverV (heavy.get(), fxHash, delayMs, "f", (double) (g2Plays ? 0 : v));
             const long long display = songMode ? juce::jmax (0LL, g) : (long long) stepOf (g);
             sendTick ((int) (16 + display), delayMs);
         };
@@ -1372,6 +1642,8 @@ void OpenGlitchAudioProcessor::pushTransport (int numSamples)
     else if (wasPlaying)
     {
         sendTick (-1, 0.0); // transport stopped: fall back to dry
+        g2.stop();
+        activeEffect = 0;
         resetScheduler();
         playheadStep.store (-1, std::memory_order_relaxed);
     }
@@ -1429,6 +1701,7 @@ void OpenGlitchAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     updateLfos (buffer.getNumSamples());
     pushChangedParameters();
     pushPostParameters();
+    updateG2Settings();
     pushTransport (buffer.getNumSamples());
 
     const int numSamples = buffer.getNumSamples();
@@ -1449,7 +1722,12 @@ void OpenGlitchAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     juce::FloatVectorOperations::copy (scratch[1], buffer.getReadPointer (numIn > 1 ? 1 : 0),
                                        numSamples);
 
-    float* inputs[2]  = { scratch[0], scratch[1] };
+    // Inputs 3 and 4 are the patch's dry path: the plain input, except while
+    // a Glitch 2 effect plays.
+    g2.process (scratch[0], scratch[1], scratch[4], scratch[5], processable, g2Settings,
+                (double) displayBpm.load (std::memory_order_relaxed));
+
+    float* inputs[4]  = { scratch[0], scratch[1], scratch[4], scratch[5] };
     float* outputs[2] = { scratch[2], scratch[3] };
 
     hv_process (heavy.get(), inputs, outputs, processable);

@@ -73,6 +73,13 @@ struct Harness
     // The active loop pattern as 16th cells (0 dry, 1..9 effect, 10 Tie),
     // steps counted from 1. setSteps writes a whole pattern at once: written
     // one by one, a Tie set before its trigger would have nothing to continue.
+    // Plays the Pd versions of the effects instead of the Glitch 2 ones.
+    void useOpenGlitch()
+    {
+        for (int n = 1; n <= 9; ++n)
+            setParam ("fx" + juce::String (n) + "_engine", 1.0f);
+    }
+
     void setAllSteps (float v) { proc.setLoopCells (std::vector<int> (16, (int) v)); }
     void setSteps (std::initializer_list<std::pair<int, int>> values)
     {
@@ -887,6 +894,8 @@ TEST_CASE ("timeline gestures snap to the chosen grid and stop at effect limits"
 
     // The reverser can't be stretched past what it can play back (at 120 BPM
     // 4.95 s = 39.6 16ths).
+    REQUIRE (h.proc.getMaxRegionTicks (5) == 0); // Glitch 2's has no limit
+    h.useOpenGlitch();
     const auto most = h.proc.getMaxRegionTicks (5);
     REQUIRE (most == (std::int32_t) (4950.0 / 125.0 * T16));
     view.drawRegion (5, 64 * T16, 65 * T16);
@@ -1412,6 +1421,81 @@ struct DirtyCounter : juce::AudioProcessorListener
     }
 };
 
+// ---------------------------------------------------------------------------
+// The two versions of each effect (A/B)
+// ---------------------------------------------------------------------------
+TEST_CASE ("versions: every effect starts on Glitch 2, and both versions sound", "[host][versions]")
+{
+    for (int effect = 1; effect <= 9; ++effect)
+    {
+        INFO ("effect " << effect);
+        std::vector<float> rendered[2];
+        for (int version = 0; version < 2; ++version)
+        {
+            Harness h;
+            REQUIRE (h.proc.usesGlitch2 (effect)); // the default
+            if (version == 1)
+                h.useOpenGlitch();
+            h.setParam ("seq_seed", 3.0f);
+            auto cells = std::vector<int> (16, OpenGlitchAudioProcessor::tieValue);
+            cells[0] = effect;
+            h.proc.setLoopCells (cells);
+            h.playhead.playing = true;
+            std::vector<float> in;
+            rendered[version] = h.run (2.0, &in);
+            REQUIRE (allFinite (rendered[version]));
+            REQUIRE (maxDiff (rendered[version], in) > 0.05f);
+        }
+        // At the matched defaults the two Modulators are the same ring modulator.
+        if (effect == 2)
+            REQUIRE (maxDiff (rendered[0], rendered[1]) < 0.01f);
+        else
+            REQUIRE (maxDiff (rendered[0], rendered[1]) > 0.02f);
+    }
+}
+
+TEST_CASE ("versions: switching while the effect plays is heard at once", "[host][versions]")
+{
+    // A gate that never opens in the Glitch 2 version, and does in OpenGlitch's.
+    Harness h;
+    auto cells = std::vector<int> (16, OpenGlitchAudioProcessor::tieValue);
+    cells[0] = 7;
+    h.proc.setLoopCells (cells);
+    for (int i = 1; i <= 16; ++i)
+        h.setParam ("g2_gate_level_" + juce::String (i), 0.0f);
+    h.playhead.playing = true;
+    h.run (0.5);
+    REQUIRE (rms (h.run (0.2)) < 0.01f);
+    h.setParam ("fx7_engine", 1.0f);
+    h.run (0.05);
+    REQUIRE (rms (h.run (0.25)) > 0.1f);
+    h.setParam ("fx7_engine", 0.0f);
+    h.run (0.05);
+    REQUIRE (rms (h.run (0.2)) < 0.01f);
+}
+
+TEST_CASE ("versions: chaos plays both versions, and the choice is saved", "[host][versions][state]")
+{
+    Harness h;
+    h.setAllSteps (0.0f);
+    h.setParam ("seq_seed", 5.0f);
+    h.setParam ("seq_chaos", 1.0f);
+    h.playhead.playing = true;
+    std::vector<float> in;
+    const auto g2 = h.run (2.0, &in);
+    REQUIRE (maxDiff (g2, in) > 0.05f);
+
+    h.setParam ("fx4_engine", 1.0f);
+    h.setParam ("g2_retrig_decay", 0.4f);
+    juce::MemoryBlock state;
+    h.proc.getStateInformation (state);
+    Harness other;
+    other.proc.setStateInformation (state.getData(), (int) state.getSize());
+    REQUIRE_FALSE (other.proc.usesGlitch2 (4));
+    REQUIRE (other.proc.usesGlitch2 (3));
+    REQUIRE (std::abs (other.proc.apvts.getRawParameterValue ("g2_retrig_decay")->load() - 0.4f) < 0.001f);
+}
+
 TEST_CASE ("undo: an edit undoes and redoes, and tells the host", "[host][undo]")
 {
     Harness h;
@@ -1611,7 +1695,20 @@ std::vector<ParityScenario> parityScenarios()
     song[24] = 7; song[25] = 10; song[30] = 1; song[31] = 10; song[32] = 10;
     song[40] = 9; song[41] = 10; song[42] = 10; song[43] = 10; song[50] = 6; song[60] = 8;
 
-    auto base = [] (Harness& h) { h.setParam ("seq_seed", 7.0f); h.playhead.playing = true; };
+    // The references were recorded with the Pd effects at the defaults they had then.
+    auto base = [] (Harness& h)
+    {
+        h.useOpenGlitch();
+        for (const auto& [id, value] : std::initializer_list<std::pair<const char*, float>> {
+                 { "fx_mod_freq", 150.0f }, { "fx_shuffle_range", 4.0f }, { "fx_crush_rate", 2500.0f },
+                 { "fx_crush_drive", 2.0f }, { "fx_crush_bits", 16.0f }, { "fx_gate_rate", 4.0f },
+                 { "fx_delay_div", 0.75f }, { "fx_delay_feedback", 0.55f }, { "fx_stretch_speed", 0.5f } })
+            h.setParam (id, value);
+        for (int n = 1; n <= 9; ++n)
+            h.setParam ("fx" + juce::String (n) + "_post_freq", 2000.0f);
+        h.setParam ("seq_seed", 7.0f);
+        h.playhead.playing = true;
+    };
 
     return {
         { "loop_demo", [=] (Harness& h) { base (h); }, {}, 4.0 },

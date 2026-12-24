@@ -286,6 +286,30 @@ private:
         swingAttachment;
 };
 
+// The Glitch 2 Gater's step levels: one bar per step, drag to draw.
+class GateStepsView : public juce::Component,
+                      public juce::SettableTooltipClient
+{
+public:
+    explicit GateStepsView (juce::AudioProcessorValueTreeState& state);
+
+    void setColour (juce::Colour c) { colour = c; repaint(); }
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+private:
+    void setFrom (juce::Point<float>);
+
+    juce::Colour colour;
+    int steps = 8;
+    std::array<float, glitch2::maxGateSteps> levels {};
+    std::array<bool, glitch2::maxGateSteps> touched {}; // gestures open in this drag
+    std::vector<std::unique_ptr<juce::ParameterAttachment>> attachments;
+    std::unique_ptr<juce::ParameterAttachment> stepsAttachment;
+};
+
 // Bottom panel: swaps to show the knobs of whichever effect was last touched.
 class EffectPanel : public juce::Component
 {
@@ -293,6 +317,7 @@ public:
     explicit EffectPanel (juce::AudioProcessorValueTreeState& state);
 
     void setEffect (int effectIndex);
+    int getEffect() const noexcept { return currentEffect; }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -311,6 +336,25 @@ private:
     juce::AudioProcessorValueTreeState& stateRef;
     std::vector<std::unique_ptr<Knob>> knobs;
     std::array<std::vector<Knob*>, 10> knobsForEffect;
+
+    // The A/B switch between the two versions of the shown effect, and the
+    // Glitch 2 version's own controls. Selectors sit after the knobs.
+    struct Selector
+    {
+        juce::ComboBox box;
+        juce::Label nameLabel;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> attachment;
+    };
+    Selector* addSelector (const char* paramID, const char* name, const char* tooltip);
+    void chooseVersion (bool useGlitch2);
+    void showVersion (bool isGlitch2);
+    std::array<std::vector<Knob*>, 10> knobsForGlitch2;
+    std::array<Selector*, 10> selectorForGlitch2 {};
+    std::vector<std::unique_ptr<Selector>> selectors;
+    GateStepsView gateSteps;
+    juce::TextButton glitch2Button { "GLITCH 2" }, openGlitchButton { "OPENGLITCH" };
+    std::unique_ptr<juce::ParameterAttachment> versionAttachment;
+    bool showingGlitch2 = true;
     juce::Label title, blurb;
     juce::ComboBox modSyncBox;
     juce::Label modSyncLabel;
@@ -326,7 +370,8 @@ private:
         juce::Label label;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     };
-    OutKnob outKnobs[5]; // freq, pan, mix, gain, sweep amount
+    static constexpr int numOutKnobs = 5;
+    OutKnob outKnobs[numOutKnobs]; // freq, pan, mix, gain, sweep amount
     juce::ComboBox sweepBox;
     juce::Label sweepLabel;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> sweepAttachment;
