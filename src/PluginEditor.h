@@ -353,12 +353,20 @@ private:
     std::vector<std::unique_ptr<Selector>> selectors;
     GateStepsView gateSteps;
     juce::TextButton glitch2Button { "GLITCH 2" }, openGlitchButton { "OPENGLITCH" };
-    std::unique_ptr<juce::ParameterAttachment> versionAttachment, tapeModeAttachment;
+    std::unique_ptr<juce::ParameterAttachment> versionAttachment;
+
+    // Controls that are only needed now and then sit behind the MORE button,
+    // which swaps them in for the main ones.
+    std::array<std::vector<Knob*>, 10> moreKnobs;
+    juce::TextButton moreButton { "MORE" };
+    bool showingMore = false;
+    const std::vector<Knob*>& shownKnobs() const;
+
+    // Grays out knobs that do nothing at another parameter's current value.
+    void grayOutUnless (const char* paramID, std::vector<Knob*> dependents, std::function<bool (float)> used);
+    std::vector<std::unique_ptr<juce::ParameterAttachment>> grayOutAttachments;
     bool showingGlitch2 = true;
     juce::Label title, blurb;
-    juce::ComboBox modSyncBox;
-    juce::Label modSyncLabel;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modSyncAttachment;
 
     // Per-effect output strip: rebinds to the selected effect's fxN_* params.
     juce::Label outCaption;

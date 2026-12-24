@@ -13,7 +13,7 @@ at CMake configure time, built as a static library, and wrapped in JUCE 8
 on the next build.
 
 - `pd/glitch_clock.pd` — the 16-step sequencer
-- `pd/fx_*.pd` — the Pd effects (all but TapeStop) plus dry
+- `pd/fx_*.pd` — the Pd effects (all but TapeStop and Modulator) plus dry
 - `pd/glitch_post.pd` — the per-effect output stage
 - `pd/glitch_master.pd` — master drive / filter / mix
 - `src/` — JUCE processor and editor
@@ -64,7 +64,7 @@ crossfades (De-Click, 1–30 ms). Effect indices:
 |---|--------|-----------|----------|
 | 0 | Dry | untouched input | — |
 | 1 | TapeStop | slows to a stop across the region (C++ only, see below) | `g2_tape_down`, `g2_tape_up`, `g2_tape_mode` |
-| 2 | Modulator | ring mod, tremolo → metallic | `fx_mod_freq` |
+| 2 | Modulator | ring mod, tremolo → metallic (C++ only) | `g2_mod_freq`, `g2_mod_depth`, `g2_mod_fm`, `fx_mod_sync`; behind MORE: `g2_mod_osc`, `_spread`, `_attack`, `_release` |
 | 3 | Retrigger | loops the step's first slice | `fx_retrigger_rate`, `fx_retrigger_pitch` |
 | 4 | Shuffler | swaps in a random earlier step | `fx_shuffle_range` |
 | 5 | Reverser | plays recent audio backwards, per-channel amounts | `fx_rev_left`, `fx_rev_right` |
@@ -116,7 +116,8 @@ there; `<` `>` rotate the grid within its length. Four factory templates
 
 ## Two versions of each effect
 
-TapeStop is the Glitch 2 version only; the patch plays effect 1 dry. Every
+TapeStop and Modulator have one version, in C++; the patch plays effects 1
+and 2 dry. The Modulator is Glitch 2's plus OpenGlitch's tempo sync. Every
 other effect comes in two versions, for A/B comparison. The
 GLITCH 2 / OPENGLITCH switch in the knob panel (`fxN_engine`) picks which one
 plays; each has its own knobs, and shift-click switches them all. All start

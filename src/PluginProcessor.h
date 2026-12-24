@@ -69,15 +69,15 @@ public:
     float getOutputPeak (int index) const noexcept { return outputPeaks[(size_t) index & 255]; }
     int getOutputPeakIndex() const noexcept { return outputPeakIndex.load (std::memory_order_relaxed); }
 
-    // Effects from Modulator (2) on come in two versions for A/B comparison,
+    // Effects from Retrigger (3) on come in two versions for A/B comparison,
     // picked by their "fxN_engine" parameter: the Pd one, or the Glitch 2 one
     // (the default; see Glitch2Engine.h). Switching while the effect plays
-    // restarts it. Tapestop (1) only has the Glitch 2 version.
-    static constexpr int firstWithTwoVersions = 2;
+    // restarts it. Tapestop (1) and Modulator (2) only have the C++ version.
+    static constexpr int firstWithTwoVersions = 3;
     bool usesGlitch2 (int effect) const noexcept
     {
         if (effect < firstWithTwoVersions)
-            return effect == 1;
+            return effect >= 1;
         return effect <= 9 && engineRaw[effect - 1]->load (std::memory_order_relaxed) < 0.5f;
     }
 

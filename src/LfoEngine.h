@@ -54,7 +54,7 @@ inline float applyMod (int target, float base, double c)
         case filterFreq:    return std::clamp (base * (float) std::exp2 (3.0 * c), 100.0f, 20000.0f);
         case drive:         return std::clamp (base + 4.0f * (float) c, 1.0f, 10.0f);
         case chaos:         return std::clamp (base + (float) c, 0.0f, 1.0f);
-        case modFreq:       return std::clamp (base * (float) std::exp2 (3.0 * c), 1.0f, 4000.0f);
+        case modFreq:       return std::clamp (base * (float) std::exp2 (3.0 * c), 1.0f, 5000.0f);
         case retrigPitch:   return std::clamp (base * (float) std::exp2 (c), 0.25f, 2.0f);
         case gateDuty:      return std::clamp (base + 0.45f * (float) c, 0.05f, 0.95f);
         case crushRate:     return std::clamp (base * (float) std::exp2 (3.0 * c), 200.0f, 20000.0f);

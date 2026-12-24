@@ -329,14 +329,17 @@ TEST_CASE ("retrigger: pitch 2 actually pitches the first slice", "[dsp][fx]")
     REQUIRE (ratio < 2.4f);
 }
 
-TEST_CASE ("tapestop: the patch plays it dry, as JUCE plays the effect", "[dsp][fx]")
+TEST_CASE ("tapestop and modulator: the patch plays them dry, as JUCE plays the effects", "[dsp][fx]")
 {
-    HeavyHarness dry, tape;
-    dry.setAllSteps (0.0f);
-    tape.setAllSteps (1.0f);
-    dry.set ("host_playing", 1.0f);
-    tape.set ("host_playing", 1.0f);
-    REQUIRE (maxDiff (dry.run (1.0), tape.run (1.0)) < 1e-6f);
+    for (float effect : { 1.0f, 2.0f })
+    {
+        HeavyHarness dry, wet;
+        dry.setAllSteps (0.0f);
+        wet.setAllSteps (effect);
+        dry.set ("host_playing", 1.0f);
+        wet.set ("host_playing", 1.0f);
+        REQUIRE (maxDiff (dry.run (1.0), wet.run (1.0)) < 1e-6f);
+    }
 }
 
 TEST_CASE ("smoothing: block-rate parameter jumps stay bounded", "[dsp][fx]")
@@ -427,38 +430,6 @@ TEST_CASE ("seed: fixed seed reproduces chaos and shuffle", "[dsp][seq]")
     auto sc = shuffleRun (8.0f);
     REQUIRE (maxDiff (sa, sb) < 1e-6f);
     REQUIRE (maxDiff (sa, sc) > 0.01f);
-}
-
-TEST_CASE ("modulator: ring mod is phase-coherent per step", "[dsp][fx]")
-{
-    HeavyHarness h;
-    h.set ("host_playing", 1.0f);
-    h.setAllSteps (2.0f);
-    h.set ("fx_mod_freq", 3.0f); // slow tremolo, deliberately incommensurate with the step grid
-    std::vector<float> in;
-    auto out = h.run (2.0, &in);
-    REQUIRE (allFinite (out));
-
-    // The osc resets to cos(0)=1 at each step start. Heavy applies messages to
-    // signal inlets with up to a block of latency, so probe 15-20ms after the
-    // trigger: late enough for the worst-case reset, early enough that a 3Hz
-    // cosine has barely moved off its peak.
-    int checked = 0;
-    float worst = 1.0f;
-    for (size_t n = 1; n < playheadEvents().size(); ++n) // skip the startup step
-    {
-        const auto& ev = playheadEvents()[n];
-        const size_t a = ((size_t) ev.sample + (size_t) (0.015 * SR)) * 2;
-        const size_t b = ((size_t) ev.sample + (size_t) (0.020 * SR)) * 2;
-        if (b >= out.size())
-            break;
-        std::vector<float> ow (out.begin() + (long) a, out.begin() + (long) b);
-        std::vector<float> iw (in.begin() + (long) a, in.begin() + (long) b);
-        worst = std::min (worst, rms (ow) / rms (iw));
-        ++checked;
-    }
-    REQUIRE (checked >= 8);
-    REQUIRE (worst > 0.7f);
 }
 
 TEST_CASE ("crusher: bit depth limits distinct output levels", "[dsp][fx]")

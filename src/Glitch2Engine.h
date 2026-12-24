@@ -374,7 +374,7 @@ private:
     Frame modulator (Frame in, const Settings& s) noexcept
     {
         const double env = follower.step ((std::abs (in.l) + std::abs (in.r)) * 0.5);
-        const double f = std::clamp (k1.step (s.modFreq, smoothing) + env * s.modFm, 1.0, 5000.0);
+        const double f = std::clamp (k1.step (s.modFreq, smoothing) + env * s.modFm, std::min (1.0, s.modFreq), 5000.0);
         const double depth = k2.step (s.modDepth, smoothing), osc = k3.step (s.modOsc, smoothing);
         const double half = s.modSpread * pi / 2.0;
         const double a = std::sin (phase - half), b = std::sin (phase + half);

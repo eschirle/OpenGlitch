@@ -243,7 +243,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::cr
     // Defaults match the Glitch 2 versions where the controls allow, so
     // switching between the two starts from a similar sound.
     auto effects = std::make_unique<juce::AudioProcessorParameterGroup> ("effects", "Effects", "|");
-    effects->addChild (makeHz ("fx_mod_freq", "Mod Frequency", 1.0f, 4000.0f, 440.0f, 200.0f));
     effects->addChild (makeInt ("fx_retrigger_rate", "Retrigger Slices", 1, 8, 4, "per step"));
     effects->addChild (makeFloat ("fx_retrigger_pitch", "Retrigger Pitch", 0.25f, 2.0f, 1.0f, 1.0f, "x"));
     effects->addChild (makeInt ("fx_shuffle_range", "Shuffle Range", 1, 8, 8, "steps"));
@@ -357,7 +356,7 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
 
     static const char* const linkedIds[] = {
         "seq_chaos", "seq_length", "seq_swing", "seq_declick", "seq_stepenv", "seq_seed",
-        "fx_mod_freq", "fx_retrigger_rate", "fx_retrigger_pitch",
+        "fx_retrigger_rate", "fx_retrigger_pitch",
         "fx_shuffle_range", "fx_rev_left", "fx_rev_right",
         "fx_crush_rate", "fx_crush_drive", "fx_gate_rate", "fx_gate_duty",
         "fx_delay_div", "fx_delay_feedback", "fx_stretch_speed",
@@ -381,7 +380,7 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
     // LFO wiring: which pushed receivers can be modulated, and the LFO params.
     static const std::pair<const char*, int> modTargets[] = {
         { "master_lowpass", lfo::filterFreq }, { "master_drive", lfo::drive },
-        { "seq_chaos", lfo::chaos },           { "fx_mod_freq", lfo::modFreq },
+        { "seq_chaos", lfo::chaos },
         { "fx_retrigger_pitch", lfo::retrigPitch }, { "fx_gate_duty", lfo::gateDuty },
         { "fx_crush_rate", lfo::crushRate },   { "fx_crush_drive", lfo::crushDrive },
         { "fx_delay_feedback", lfo::delayFeedback }, { "fx_stretch_speed", lfo::stretchSpeed },
@@ -557,7 +556,7 @@ void OpenGlitchAudioProcessor::randomizeFxKnobs()
 {
     auto rng = makeSeededRng (seedRaw, dicePressCount);
 
-    juce::StringArray ids { "fx_mod_freq", "fx_mod_sync",
+    juce::StringArray ids { "fx_mod_sync",
                             "fx_retrigger_rate", "fx_retrigger_pitch", "fx_shuffle_range",
                             "fx_crush_rate", "fx_crush_drive", "fx_gate_rate", "fx_gate_duty",
                             "fx_delay_div", "fx_delay_feedback", "fx_stretch_speed" };
@@ -1205,6 +1204,14 @@ void OpenGlitchAudioProcessor::updateG2Settings()
     s.tapeUp = beats (tapeUp, glitch2::tapeNotes());
     s.tapeMode = index (tapeMode);
     s.modFreq = modulated (modFreq, lfo::modFreq, 1.0, 5000.0);
+    // Mod Sync replaces the Hz knob with a division of the tempo.
+    const int sync = juce::jlimit (0, 5, (int) std::lround (modSyncRaw->load (std::memory_order_relaxed)));
+    if (sync > 0)
+    {
+        const double sixteenths[] = { 0.0, 1.0, 2.0, 4.0, 8.0, (double) getSixteenthsPerBar() };
+        const double hz = juce::jmax (1.0, (double) displayBpm.load (std::memory_order_relaxed)) / 15.0 / sixteenths[sync];
+        s.modFreq = juce::jmin (5000.0, hz * std::exp2 (3.0 * (double) modContrib[lfo::modFreq]));
+    }
     s.modDepth = value (modDepth);
     s.modOsc = value (modOsc);
     s.modFm = value (modFm);
@@ -1296,19 +1303,6 @@ void OpenGlitchAudioProcessor::pushChangedParameters()
     for (auto& link : paramLinks)
     {
         float v = link.value->load (std::memory_order_relaxed);
-
-        // Tempo-synced ring modulator: the Hz knob is replaced by a musical
-        // division of the current tempo.
-        if (link.modTarget == lfo::modFreq)
-        {
-            const int sync = (int) std::lround (modSyncRaw->load());
-            if (sync > 0)
-            {
-                const float syncSteps[] = { 0.0f, 1.0f, 2.0f, 4.0f, 8.0f, (float) getSixteenthsPerBar() };
-                const float stepMs = 15000.0f / juce::jmax (1.0f, displayBpm.load());
-                v = 1000.0f / (stepMs * syncSteps[sync]);
-            }
-        }
 
         if (link.modTarget == lfo::filterFreq)
             v *= masterSweepFactor; // sweep first; applyMod clamps to range

@@ -74,10 +74,10 @@ struct Harness
     // steps counted from 1. setSteps writes a whole pattern at once: written
     // one by one, a Tie set before its trigger would have nothing to continue.
     // Plays the Pd versions of the effects instead of the Glitch 2 ones.
-    // Tapestop only has the Glitch 2 one.
+    // Tapestop and Modulator only have the one version.
     void useOpenGlitch()
     {
-        for (int n = 2; n <= 9; ++n)
+        for (int n = 3; n <= 9; ++n)
             setParam ("fx" + juce::String (n) + "_engine", 1.0f);
     }
 
@@ -498,7 +498,7 @@ TEST_CASE ("host: FX dice with a seed is reproducible", "[host][dice]")
         h.setParam ("seq_seed", seed);
         h.proc.randomizeFxKnobs();
         std::vector<float> values;
-        for (auto* id : { "fx_mod_freq", "fx_gate_rate", "fx3_pan", "fx7_post_freq" })
+        for (auto* id : { "g2_mod_freq", "fx_gate_rate", "fx3_pan", "fx7_post_freq" })
             values.push_back (h.proc.apvts.getRawParameterValue (id)->load());
         return values;
     };
@@ -1430,7 +1430,7 @@ TEST_CASE ("versions: every effect starts on Glitch 2, and both versions sound",
     for (int effect = 1; effect <= 9; ++effect)
     {
         INFO ("effect " << effect);
-        const int versions = effect == 1 ? 1 : 2; // Tapestop is Glitch 2 only
+        const int versions = effect < OpenGlitchAudioProcessor::firstWithTwoVersions ? 1 : 2;
         std::vector<float> rendered[2];
         for (int version = 0; version < versions; ++version)
         {
@@ -1448,10 +1448,7 @@ TEST_CASE ("versions: every effect starts on Glitch 2, and both versions sound",
             REQUIRE (allFinite (rendered[version]));
             REQUIRE (maxDiff (rendered[version], in) > 0.05f);
         }
-        // At the matched defaults the two Modulators are the same ring modulator.
-        if (effect == 2)
-            REQUIRE (maxDiff (rendered[0], rendered[1]) < 0.01f);
-        else if (versions == 2)
+        if (versions == 2)
             REQUIRE (maxDiff (rendered[0], rendered[1]) > 0.02f);
     }
 }
@@ -1476,19 +1473,86 @@ TEST_CASE ("versions: switching while the effect plays is heard at once", "[host
     REQUIRE (rms (h.run (0.2)) < 0.01f);
 }
 
-TEST_CASE ("versions: the A/B switch hides for Tapestop, which has one version", "[host][ui][versions]")
+TEST_CASE ("versions: the A/B switch hides for effects with one version", "[host][ui][versions]")
 {
     Harness h;
     REQUIRE (h.proc.apvts.getParameter ("fx1_engine") == nullptr);
+    REQUIRE (h.proc.apvts.getParameter ("fx2_engine") == nullptr);
     EffectPanel panel (h.proc.apvts);
-    for (int effect : { 1, 2, 1, 9 })
+    for (int effect : { 1, 2, 3, 1, 9 })
     {
         INFO ("effect " << effect);
         panel.setEffect (effect);
-        REQUIRE (panel.findChildWithID ("versionGlitch2")->isVisible() == (effect != 1));
-        REQUIRE (panel.findChildWithID ("versionOpenGlitch")->isVisible() == (effect != 1));
+        REQUIRE (panel.findChildWithID ("versionGlitch2")->isVisible() == (effect > 2));
+        REQUIRE (panel.findChildWithID ("versionOpenGlitch")->isVisible() == (effect > 2));
         REQUIRE (panel.findChildWithID ("g2_tape_down")->isVisible() == (effect == 1));
     }
+}
+
+TEST_CASE ("modulator: MORE swaps in the extra knobs and keeps FREQ and FREQ MOD", "[host][ui]")
+{
+    Harness h;
+    EffectPanel panel (h.proc.apvts);
+    auto visible = [&] (const char* id) { return panel.findChildWithID (id)->isVisible(); };
+    auto* more = dynamic_cast<juce::Button*> (panel.findChildWithID ("moreControls"));
+    REQUIRE (more != nullptr);
+    REQUIRE_FALSE (more->isVisible()); // the panel opens on Retrigger
+
+    panel.setEffect (2);
+    REQUIRE (more->isVisible());
+    for (bool showingMore : { false, true, false })
+    {
+        REQUIRE (visible ("g2_mod_freq"));
+        REQUIRE (visible ("g2_mod_fm"));
+        REQUIRE (visible ("g2_mod_depth") == ! showingMore);
+        for (auto* id : { "g2_mod_osc", "g2_mod_spread", "g2_mod_attack", "g2_mod_release" })
+            REQUIRE (visible (id) == showingMore);
+        more->onClick();
+    }
+    panel.setEffect (3); // leaving the effect closes it
+    panel.setEffect (2);
+    REQUIRE (visible ("g2_mod_depth"));
+
+    // Knobs that do nothing are grayed out.
+    auto enabled = [&] (const char* id) { return panel.findChildWithID (id)->isEnabled(); };
+    REQUIRE (enabled ("g2_mod_freq"));
+    REQUIRE_FALSE (enabled ("g2_mod_attack"));
+    h.setParam ("fx_mod_sync", 3.0f);
+    h.setParam ("g2_mod_fm", -200.0f);
+    REQUIRE_FALSE (enabled ("g2_mod_freq"));
+    REQUIRE (enabled ("g2_mod_attack"));
+    REQUIRE (enabled ("g2_mod_release"));
+}
+
+TEST_CASE ("modulator: SYNC follows the tempo and the meter, loudest on the beat", "[host][modulator]")
+{
+    // The gain the ring modulator applies, against the cosine it should be.
+    auto worstError = [] (float sync, double bpm, double cyclesPerQuarter, int numerator)
+    {
+        Harness h;
+        h.playhead.bpm = bpm;
+        h.playhead.meterNumerator = numerator;
+        h.playhead.meterDenominator = 4;
+        h.setParam ("fx_mod_sync", sync);
+        auto cells = std::vector<int> (16, OpenGlitchAudioProcessor::tieValue);
+        cells[0] = 2;
+        h.proc.setLoopCells (cells);
+        h.playhead.playing = true;
+        std::vector<float> in;
+        const auto out = h.run (1.4, &in);
+        float worst = 0.0f;
+        for (size_t i = 2 * 4800; i < out.size(); ++i)
+        {
+            const double quarters = (double) (i / 2) / Harness::SR * bpm / 60.0;
+            const double gain = std::cos (2.0 * juce::MathConstants<double>::pi * cyclesPerQuarter * quarters);
+            worst = std::max (worst, std::abs (out[i] - in[i] * (float) gain));
+        }
+        return worst;
+    };
+    REQUIRE (worstError (1.0f, 120.0, 4.0, 4) < 0.02f);   // 1/16
+    REQUIRE (worstError (3.0f, 97.0, 1.0, 4) < 0.02f);    // 1/4
+    REQUIRE (worstError (5.0f, 120.0, 0.25, 4) < 0.02f);  // a bar: 0.5 Hz
+    REQUIRE (worstError (5.0f, 120.0, 1.0 / 3.0, 3) < 0.02f);
 }
 
 TEST_CASE ("versions: Tapestop's SPEED UP is grayed out only in Stop mode", "[host][ui][versions]")
@@ -1735,7 +1799,7 @@ std::vector<ParityScenario> parityScenarios()
     {
         h.useOpenGlitch();
         for (const auto& [id, value] : std::initializer_list<std::pair<const char*, float>> {
-                 { "fx_mod_freq", 150.0f }, { "fx_shuffle_range", 4.0f }, { "fx_crush_rate", 2500.0f },
+                 { "fx_shuffle_range", 4.0f }, { "fx_crush_rate", 2500.0f },
                  { "fx_crush_drive", 2.0f }, { "fx_crush_bits", 16.0f }, { "fx_gate_rate", 4.0f },
                  { "fx_delay_div", 0.75f }, { "fx_delay_feedback", 0.55f }, { "fx_stretch_speed", 0.5f } })
             h.setParam (id, value);

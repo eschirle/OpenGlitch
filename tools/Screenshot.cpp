@@ -133,7 +133,11 @@ int main (int argc, char** argv)
     // "--effect 7" picks the effect whose knobs show.
     if (auto effect = option ("--effect"); effect.isNotEmpty())
         if (auto* panel = findByID (*editor, "effectPanel"))
+        {
             static_cast<EffectPanel*> (panel)->setEffect (effect.getIntValue());
+            if (flag ("--more")) // the controls behind the MORE button
+                static_cast<juce::Button*> (panel->findChildWithID ("moreControls"))->onClick();
+        }
     for (int a = 2; a < argc; ++a)
         if (juce::String (argv[a]) == "--about")
             if (auto* about = findByID (*editor, "aboutOverlay"))

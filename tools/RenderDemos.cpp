@@ -208,7 +208,6 @@ int main (int argc, char** argv)
 
     const Scene scenes[] = {
         { "demo", [] { return renderFree ({}, 4.0); } },
-        { "fx2_modulator", solo (2.0f) },
         { "fx3_retrigger", solo (3.0f) },
         { "fx4_shuffler", solo (4.0f) },
         { "fx5_reverser", solo (5.0f) },
