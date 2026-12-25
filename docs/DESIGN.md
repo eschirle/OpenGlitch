@@ -70,7 +70,7 @@ crossfades (De-Click, 1–30 ms). Effect indices:
 | 5 | Reverser | plays what came before the region backwards (C++ only) | `g2_rev_length`, `g2_rev_bounce` |
 | 6 | Crusher | lower sample rate and bit depth (C++ only) | `g2_lofi_freq`, `_bits`, `_type`; behind MORE: `_fm`, `_attack`, `_release` |
 | 7 | Gater | rhythmic chopper (C++ only) | `g2_gate_step`, `_smooth`, `_duty` |
-| 8 | Delay | tempo-synced damped echo that rings once more after the region (C++ only) | `g2_delay_time`, `g2_delay_feedback` |
+| 8 | Delay | tempo-synced damped echo that rings once more, half as loud, after the region (C++ only) | `g2_delay_time`, `g2_delay_feedback` |
 | 9 | Stretcher | slows time, in grains or like tape | `g2_str_speed`, `_grain`, `_smooth`, `_keep_pitch`; behind MORE: `_gm`, `_attack`, `_release` |
 
 Step parameters carry an 11th choice ("Tie") for **spans**: tied steps don't
@@ -134,7 +134,7 @@ place of a drawn pattern of levels. A step is one chop, on and off.
 The Delay has OpenGlitch's darkening repeats and Glitch 2's note lengths and
 tape-like glide to a new time. FEEDBACK also sets the first echo's level. When
 its region ends, the echoes stop repeating and what is in the line plays out
-once, over whatever comes next, so they are gone one TIME later.
+once at half level, over whatever comes next, so they are gone one TIME later.
 The Stretcher is Glitch 2's grains without the jitter. With KEEP PITCH off it
 plays the recording at SPEED instead, as OpenGlitch's did, so the pitch drops too.
 

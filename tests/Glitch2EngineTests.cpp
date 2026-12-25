@@ -345,10 +345,50 @@ TEST_CASE ("glitch2: delay is heard for one more echo after the region, however 
                         most = std::max (most, std::abs (out[(size_t) i] - third (i)));
                     return most;
                 };
-                REQUIRE (echo (end + 5000, end + 5900) > 0.15f);
+                REQUIRE (echo (end + 5000, end + 5900) > 0.075f);
                 REQUIRE (echo (end + 6000 + 150, 72000) < 1.0e-6f);
                 REQUIRE (largestStep (out, 0, 72000) < 0.045f); // no clicks
             }
+}
+
+TEST_CASE ("glitch2: delay echoes past the end of a region are half as loud", "[glitch2]")
+{
+    // A hit every 1/16, so that every echo stands alone at the start of a step.
+    auto hits = [] (int i) { return i < 12000 && i % 6000 >= 200 && i % 6000 < 1200 ? tone (i % 6000 - 200) : 0.0f; };
+    for (double feedback : { 0.3, 0.5, 0.95 })
+        for (int next : { 0, 7, 8 }) // the input, an open gater, or another delay
+        {
+            INFO ("feedback " << feedback << " next " << next);
+            auto render = [&] (int end)
+            {
+                Rig rig;
+                rig.settings.delayFeedback = feedback;
+                rig.settings.gateStep = 8.0;
+                rig.engine->trigger (8, end, 0);
+                rig.engine->trigger (next, 16 * sixteenth, end);
+                return rig.run (36000, hits)[0];
+            };
+            const auto longer = render (24000), ended = render (12000);
+            auto peak = [] (const std::vector<float>& v, int from) { return *std::max_element (v.begin() + from, v.begin() + from + 1100); };
+            REQUIRE (std::equal (longer.begin(), longer.begin() + 12000, ended.begin())); // inside the region nothing changes
+            REQUIRE (peak (longer, 12200) > 0.25f * (float) feedback);
+            REQUIRE (std::abs (peak (ended, 12200) / peak (longer, 12200) - 0.5f) < 0.001f);
+            REQUIRE (peak (ended, 18200) < 0.001f);
+        }
+
+    // The echoes of a delay right after another one are at full level.
+    Rig rig;
+    rig.engine->trigger (8, 12000, 0);
+    rig.engine->trigger (8, 24000, 12000);
+    const auto out = rig.run (24000, [] (int i) { return i >= 12000 && i < 13000 ? 0.5f * std::cos (0.05f * (float) (i - 12000)) : 0.0f; })[0];
+    REQUIRE (std::abs (*std::max_element (out.begin() + 18060, out.begin() + 19000) - 0.25f) < 0.005f);
+
+    // An echo caught in the middle by the end turns down without a click.
+    Rig held;
+    held.settings.delayFeedback = 0.95;
+    held.engine->trigger (8, 15000, 0);
+    held.engine->trigger (0, 0, 15000);
+    REQUIRE (largestStep (held.run (30000, tone)[0], 0, 30000) < 0.045f);
 }
 
 TEST_CASE ("glitch2: a delay region doesn't repeat the echoes of the one before", "[glitch2]")
@@ -360,7 +400,7 @@ TEST_CASE ("glitch2: a delay region doesn't repeat the echoes of the one before"
     rig.engine->trigger (8, 14 * sixteenth, 12000);
     const auto out = rig.run (48000, [] (int i) { return i >= 200 && i < 1200 ? tone (i - 200) : 0.0f; })[0];
     REQUIRE (*std::max_element (out.begin() + 6200, out.begin() + 7300) > 0.4f);
-    REQUIRE (*std::max_element (out.begin() + 12200, out.begin() + 13300) > 0.4f); // rings on
+    REQUIRE (*std::max_element (out.begin() + 12200, out.begin() + 13300) > 0.2f); // rings on, at half level
     REQUIRE (*std::max_element (out.begin() + 18200, out.end()) < 0.001f);          // and is gone
 }
 
@@ -371,7 +411,7 @@ TEST_CASE ("glitch2: the delay's tail keeps the region's pan and gain", "[glitch
     rig.engine->trigger (8, 6000, 0);
     rig.engine->trigger (0, 0, 6000);
     const auto out = rig.run (11000, [] (int i) { return i >= 200 && i < 1200 ? tone (i - 200) : 0.0f; });
-    REQUIRE (*std::max_element (out[0].begin() + 6200, out[0].begin() + 7300) > 0.3f);
+    REQUIRE (*std::max_element (out[0].begin() + 6200, out[0].begin() + 7300) > 0.15f);
     REQUIRE (*std::max_element (out[1].begin() + 6200, out[1].begin() + 7300) < 0.001f);
 }
 

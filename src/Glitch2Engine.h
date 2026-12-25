@@ -806,6 +806,7 @@ public:
             delay = target;
             feedback.value = s.delayFeedback;
             feed = repeat = 0.0;
+            loudness = 1.0;
             damped = {};
             strip.start (settings, sr);
         }
@@ -834,6 +835,10 @@ public:
         repeat = towards (repeat, playing && pos >= (double) from);
         if (playing || feed > 0.0)
             last = clock;
+        // Past the end of their region, echoes are heard at half their level. A
+        // next region's own are at full level by the time they arrive.
+        const bool own = playing && pos + 1.0 / fadeStep >= (double) from;
+        loudness = std::clamp (loudness + (own ? 0.5 : -0.5) * fadeStep, 0.5, 1.0);
 
         const double level = feedback.step (s.delayFeedback, smoothing);
         const Frame echo { level * tap (0, i, pos - (double) i), level * tap (1, i, pos - (double) i) };
@@ -845,7 +850,7 @@ public:
         ++clock;
         if (pos > (double) last + 1.0 / fadeStep) // everything has been heard
             ringing = false;
-        return strip.process (echo, {}, settings);
+        return strip.process ({ echo.l * loudness, echo.r * loudness }, {}, settings);
     }
 
 private:
@@ -863,7 +868,7 @@ private:
     std::array<std::vector<float>, 2> line;
     bool ringing = false, playing = false;
     long long clock = 0, from = 0, last = 0; // samples since the line was last empty
-    double delay = 0.0, target = 0.0, feed = 0.0, repeat = 0.0;
+    double delay = 0.0, target = 0.0, feed = 0.0, repeat = 0.0, loudness = 1.0;
     Smoother feedback;
     Frame damped;
     OutputStrip strip;

@@ -63,7 +63,7 @@ static const char* effectBlurb (int effectIndex)
         case 5: return "Plays the audio from just before the region backwards.";
         case 6: return "Lo-fi sampler: lowers the sample rate and the bit depth.";
         case 7: return "Chops the sound on and off in time with the beat.";
-        case 8: return "Echoes in time with the beat. They ring out once more when the region ends.";
+        case 8: return "Echoes in time with the beat. The last ones ring on softly after the region.";
         case 9: return "Slows time down. Turn off KEEP PITCH to slow it like tape, pitch and all.";
         default: return "Untouched audio. Drop an effect onto the timeline to glitch this spot.";
     }
