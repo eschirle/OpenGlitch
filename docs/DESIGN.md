@@ -57,8 +57,8 @@ the limit.
 
 ## Sequencer and effects
 
-Nine effects; only one sounds at a time, faded in with
-crossfades (SMOOTH, 1–30 ms). Effect indices:
+Nine effects; only one sounds at a time, faded in with a
+crossfade (SMOOTH, 1–30 ms). Effect indices:
 
 | # | Effect | Character | Controls |
 |---|--------|-----------|----------|

@@ -142,9 +142,7 @@ public:
     void recolourRegion (int regionTick, int effect);
     const timeline::Regions& currentRegions() const noexcept { return songMode ? songRegions : loopRegions; }
 
-    int getSelectedEffect() const noexcept { return brush; }
     void selectEffect (int effect);
-    glitch::Snap getSnap() const noexcept { return snap; }
     void setSnap (glitch::Snap newSnap);
 
     // The window on screen, in 16ths.
@@ -305,7 +303,6 @@ public:
     explicit EffectPanel (juce::AudioProcessorValueTreeState& state);
 
     void setEffect (int effectIndex);
-    int getEffect() const noexcept { return currentEffect; }
     // Note-length knobs step from note to note, or run smoothly and show
     // milliseconds while Snap is off. Call when either value may have changed.
     void refreshLengths (glitch::Snap snap, float bpm);

@@ -314,7 +314,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::cr
         const auto pname = [&] (const char* s) { return effectNames[n] + " " + s; };
         post->addChild (std::make_unique<juce::AudioParameterChoice> (
             juce::ParameterID (pid ("post_mode"), 1), pname ("Filter"),
-            juce::StringArray { "Off", "Lowpass", "Highpass", "Bandpass", "Bandstop" }, 0)); // bandstop: Glitch 2 only
+            juce::StringArray { "Off", "Lowpass", "Highpass", "Bandpass", "Bandstop" }, 0)); // from Glitch 2
         post->addChild (makeHz (pid ("post_freq").toRawUTF8(), pname ("Filter Freq").toRawUTF8(),
                                 100.0f, 20000.0f, 1840.0f, 2000.0f));
         post->addChild (std::make_unique<juce::AudioParameterFloat> (
@@ -1705,7 +1705,7 @@ void OpenGlitchAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
                                        numSamples);
 
     // Inputs 3 and 4 are the patch's dry path: the plain input, except while
-    // a Glitch 2 effect plays.
+    // an effect plays.
     g2.process (scratch[0], scratch[1], scratch[4], scratch[5], processable, g2Settings,
                 (double) displayBpm.load (std::memory_order_relaxed));
 

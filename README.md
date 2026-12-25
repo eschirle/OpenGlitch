@@ -24,9 +24,10 @@ This repository is a modified fork of OpenGlitch (changes from December
 2026 on); see [What GlitchGye adds](#what-glitchgye-adds-to-openglitch).
 
 It's an independent GPL project, not affiliated with or endorsed by
-illformed or by the OpenGlitch authors. Under the hood the DSP is a Pure
-Data patch compiled to C++ with [hvcc](https://github.com/Wasted-Audio/hvcc)
-and wrapped in [JUCE 8](https://github.com/juce-framework/JUCE).
+illformed or by the OpenGlitch authors. Under the hood the effects
+are C++, and the master section is a Pure Data patch compiled with
+[hvcc](https://github.com/Wasted-Audio/hvcc), all wrapped in
+[JUCE 8](https://github.com/juce-framework/JUCE).
 
 ## What GlitchGye adds to OpenGlitch
 
@@ -127,8 +128,8 @@ ctest --test-dir build -j$(nproc)
 
 ## Documentation
 
-- [docs/DESIGN.md](docs/DESIGN.md) — how it works: the Pd → hvcc → JUCE
-  pipeline, the clock, effects and parameters, tests
+- [docs/DESIGN.md](docs/DESIGN.md) — how it works: the effects engine,
+  the Pd → hvcc → JUCE pipeline, the clock, parameters, tests
 - [docs/PARITY.md](docs/PARITY.md) — control-by-control comparison with the
   original Glitch 1.3
 

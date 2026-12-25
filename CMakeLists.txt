@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 
 project(OpenGlitch
     VERSION 1.0.0
-    DESCRIPTION "Open-source port of dblue Glitch 1.3 (Pure Data + hvcc + JUCE)"
+    DESCRIPTION "Open-source port of dblue Glitch 1.3 (C++ effects + Pure Data + JUCE)"
     LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)

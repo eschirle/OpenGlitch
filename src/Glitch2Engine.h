@@ -13,8 +13,8 @@
 //
 // The engine sits in front of the Pd patch's dry path. While no
 // effect is playing it passes the input through untouched; a trigger fades
-// from there into the effect over 1 ms, and back again at the end. Like the
-// original, every effect starts from a clean state at its trigger: it only
+// from there into the effect over SMOOTH's time, and back again at the end. Like
+// the original, every effect starts from a clean state at its trigger: it only
 // knows the audio since the region began. The Delay's echoes are the one thing
 // that outlasts its region (see Echoes). The Retrigger, Shuffler and Reverser, which differ
 // from the original, also use what played before the region.
@@ -933,8 +933,6 @@ public:
             events[(size_t) i] = events[(size_t) i - 1];
         events[(size_t) i] = e;
     }
-
-    int playingEffect() const noexcept { return effects[(size_t) current]; }
 
     void process (const float* inL, const float* inR, float* outL, float* outR, int numSamples,
                   const Settings& newSettings, double bpm) noexcept

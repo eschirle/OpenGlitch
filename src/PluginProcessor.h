@@ -363,7 +363,6 @@ private:
     std::atomic<float>* masterVolumeRaw = nullptr;
     double sweepSpanStart = 0.0;  // song 16th where the sounding span began
     double sweepSpanLength = 1.0; // its length in 16ths
-    double currentSixteenth = 0.0; // continuous 16th position, set per block
     float postSweepFactor = 1.0f, masterSweepFactor = 1.0f;
     float lastAppliedVolume = 1.0f;
 
@@ -393,7 +392,7 @@ private:
     // audio is bounced through this explicitly aligned scratch block.
     void ensureScratch (int numSamples);
     juce::HeapBlock<float> scratchAllocation;
-    float* scratch[6] = {}; // inL, inR, outL, outR, and the Glitch 2 engine's L, R
+    float* scratch[6] = {}; // inL, inR, outL, outR, and the effects engine's L, R
     int scratchCapacity = 0;
 
     // Transport state. hostSyncActive: -1 unknown, 0 = JUCE-driven (always).

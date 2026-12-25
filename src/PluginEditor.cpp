@@ -3072,7 +3072,7 @@ void AboutOverlay::paint (juce::Graphics& g)
 
     caption ("CREDITS");
     para ("Original concept and design: Kieran Foster (illformed)\n"
-          "DSP graph: Pure Data, compiled by hvcc (the Wasted Audio fork)\n"
+          "Master section: Pure Data, compiled by hvcc (the Wasted Audio fork)\n"
           "Plugin wrapper and GUI: JUCE 8\n"
           "Fonts: Rubik Glitch, Space Mono (Google Fonts, OFL)",
           4, 13.0f, textDim);
