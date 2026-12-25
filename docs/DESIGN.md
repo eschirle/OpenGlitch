@@ -6,15 +6,16 @@ lives in [PARITY.md](PARITY.md).
 
 ## Big picture
 
-The DSP is a Pure Data patch (`pd/main.pd` plus abstractions, editable in
+The nine effects are C++ (`src/Glitch2Engine.h`). Everything after them is a
+Pure Data patch (`pd/main.pd` plus abstractions, editable in
 plain Pd-vanilla) compiled to C by [hvcc](https://github.com/Wasted-Audio/hvcc)
 at CMake configure time, built as a static library, and wrapped in JUCE 8
 (processor + custom GUI). Editing any patch file re-runs hvcc automatically
 on the next build.
 
 - `pd/glitch_clock.pd` — the 16-step sequencer
-- `pd/fx_*.pd` — the one Pd effect left (the Stretcher) plus dry
-- `pd/glitch_post.pd` — the per-effect output stage
+- `pd/fx_dry.pd` — the input from the effects
+- `pd/glitch_post.pd` — the step envelope
 - `pd/glitch_master.pd` — master drive / filter / mix
 - `src/` — JUCE processor and editor
 - `tools/` — headless screenshot renderer and demo-audio renderer
@@ -70,7 +71,7 @@ crossfades (De-Click, 1–30 ms). Effect indices:
 | 6 | Crusher | lower sample rate and bit depth (C++ only) | `g2_lofi_freq`, `_bits`, `_type`; behind MORE: `_fm`, `_attack`, `_release` |
 | 7 | Gater | rhythmic chopper (C++ only) | `g2_gate_step`, `_smooth`, `_duty` |
 | 8 | Delay | tempo-synced damped echo that rings once more after the region (C++ only) | `g2_delay_time`, `g2_delay_feedback` |
-| 9 | Stretcher | tape-style half-speed drag | `fx_stretch_speed` |
+| 9 | Stretcher | slows time, in grains or like tape | `g2_str_speed`, `_grain`, `_smooth`, `_keep_pitch`; behind MORE: `_gm`, `_attack`, `_release` |
 
 Step parameters carry an 11th choice ("Tie") for **spans**: tied steps don't
 re-trigger — a tape stop winds down across the whole span, a retrigger keeps
@@ -82,8 +83,7 @@ pattern with a musically weighted random grid (occasionally tying spans);
 the second die (amber pips) rolls the same way without rests, so effects
 cover the whole pattern (in Song mode, the bars on screen) with no dry gaps;
 the FX randomiser dices every effect knob and output strip, with a non-zero
-Seed making rolls reproducible and advancing per press. The Delay's bus
-input (not its wet output) is gated, so its tail rings out past the step.
+Seed making rolls reproducible and advancing per press.
 
 **Modes:** `seq_mode` (automatable) picks **Loop** or **Song**. Loop plays
 the pattern on repeat. Song plays a song-long region list (16,384 16ths, about 34 minutes at
@@ -113,10 +113,10 @@ record into the active slot; shift-click a slot copies the current pattern
 there; `<` `>` rotate the grid within its length. Four factory templates
 (stutter, buildup, halftime wreck, ambient smear) sit on T1–T4.
 
-## Two versions of each effect
+## The effects
 
-All effects but the Stretcher have one version, in C++; the patch
-plays effects 1 to 8 dry. The Modulator is Glitch 2's plus OpenGlitch's tempo sync.
+Each effect takes the best of OpenGlitch's original version and Glitch 2's.
+The Modulator is Glitch 2's plus OpenGlitch's tempo sync.
 The Retrigger is Glitch 2's plus OpenGlitch's pitch: pitched up, a repeat
 needs more audio than has gone by, so it starts before the region and ends
 where an unpitched one would. Its two lengths start linked, which gives
@@ -135,40 +135,29 @@ The Delay has OpenGlitch's darkening repeats and Glitch 2's note lengths and
 tape-like glide to a new time. FEEDBACK also sets the first echo's level. When
 its region ends, the echoes stop repeating and what is in the line plays out
 once, over whatever comes next, so they are gone one TIME later.
+The Stretcher is Glitch 2's grains without the jitter. With KEEP PITCH off it
+plays the recording at SPEED instead, as OpenGlitch's did, so the pitch drops too.
 
-The Stretcher comes in two versions, for A/B comparison. The
-GLITCH 2 / OPENGLITCH switch in the knob panel (`fxN_engine`) picks which one
-plays; each has its own knobs, and shift-click switches them all. All start
-on Glitch 2. Switching while the effect plays restarts it in the other
-version at once.
-
-The Glitch 2 versions live in `src/Glitch2Engine.h`: an independent C++
-implementation, not part of the Pd patch. The engine sits in front of the
-patch's dry path (inputs 3 and 4 of `main.pd`). It passes the input through
-untouched until a region triggers one of its effects, and the patch stays on
-dry meanwhile, so the step envelope and the master section apply to both
-versions. It has its own output strip (a four-pole filter with Glitch 2's
-default resonance and a Bandstop mode, on the same knobs) and its own 1 ms fades, so De-Click doesn't
-affect it.
+They live in `src/Glitch2Engine.h`, free of JUCE and Pd. The engine sits in
+front of the patch (inputs 3 and 4 of `main.pd`). It passes the input through
+untouched until a region triggers an effect. It has the effects' output strips
+(a four-pole filter with Glitch 2's default resonance) and its own 1 ms fades,
+so De-Click has nothing left to smooth.
 
 Its other effects start clean at every trigger and know only the audio since
 then. TapeStop, Reverser and Stretcher regions can be 15 s long; the others have no limit.
 
-Defaults are Glitch 2's, and the OpenGlitch versions use the nearest match
-their controls allow. The exceptions: Retrigger's glide and decay go by the
+Defaults are mostly Glitch 2's. The exceptions: Retrigger's glide and decay go by the
 region's length (0 to 200%) instead of a note length, TapeStop winds down across
 the whole region (Glitch 2 itself: a 1/4 note), and the Crusher starts at 4 kHz
 (Glitch 2 itself: 11025 Hz).
 
-Chaos is rolled in the processor, not the patch, so that either version can
-play the random effect. Stretch Speed is the one LFO target that moves both versions of an effect.
+Chaos is rolled in the processor, not the patch, which only counts steps.
 
 ## Output stages
 
-Every effect has its own output strip — filter (Off/LP/HP/BP + freq), pan,
-mix, gain — like the original's column strips. It is implemented as one
-shared post stage that snaps to whichever effect fires (only one sounds at
-a time); live tweaks stream instantly. Filter sweep envelopes (Down / Up /
+Every effect has its own output strip — filter (Off/LP/HP/BP/BS + freq), pan,
+mix, gain — like the original's column strips, applied by the engine. Filter sweep envelopes (Down / Up /
 Tri / Sine / Square) sweep the cutoff across each step in octaves, per
 effect and on the master filter.
 
@@ -182,7 +171,7 @@ tracks are supported: mono in is duplicated, mono out averaged.
 
 Two tempo-synced LFOs (sine / tri / saw / square / S&H random, 1/16 to
 4 bars, ppq-locked to the DAW bar). Every knob with a range
-on a one-version effect is a target, as are the master section's and every
+on an effect is a target, as are the master section's and every
 effect's output knobs; `lfoTargets()` lists them and the menu groups them by
 effect. At full depth an LFO moves a knob by up to half its travel either way,
 and a note length between half and double, without steps (a few frequency and

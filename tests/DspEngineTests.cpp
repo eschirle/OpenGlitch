@@ -6,7 +6,7 @@
 
 using namespace testutil;
 
-TEST_CASE ("engine: demo pattern glitches and stays finite", "[dsp]")
+TEST_CASE ("engine: demo pattern keeps time and stays finite", "[dsp]")
 {
     HeavyHarness h;
     h.set ("host_playing", 1.0f);
@@ -44,40 +44,6 @@ TEST_CASE ("engine: all-dry grid is near-unity", "[dsp]")
     REQUIRE (ratio < 1.1f);
 }
 
-TEST_CASE ("engine: chaos overrides an empty grid", "[dsp]")
-{
-    HeavyHarness dry;
-    dry.set ("host_playing", 1.0f);
-    dry.setAllSteps (0.0f);
-    dry.run (0.5);
-    auto dryOut = dry.run (1.0);
-
-    HeavyHarness h;
-    h.set ("host_playing", 1.0f);
-    h.setAllSteps (0.0f);
-    h.set ("seq_chaos", 1.0f);
-    h.run (0.5);
-    auto out = h.run (1.0);
-    REQUIRE (allFinite (out));
-    REQUIRE (maxDiff (out, dryOut) > 0.05f);
-}
-
-TEST_CASE ("engine: every effect alone is finite and audible", "[dsp]")
-{
-    for (int fx = 1; fx <= 9; ++fx)
-    {
-        DYNAMIC_SECTION ("effect " << fx)
-        {
-            HeavyHarness h;
-            h.set ("host_playing", 1.0f);
-            h.setAllSteps ((float) fx);
-            auto out = h.run (1.0);
-            REQUIRE (allFinite (out));
-            REQUIRE (rms (out) > 0.01f);
-        }
-    }
-}
-
 TEST_CASE ("host_tick: external clock echoes indices and jumps", "[dsp][transport]")
 {
     HeavyHarness h;
@@ -113,7 +79,7 @@ TEST_CASE ("host_tick: -1 falls back to clean dry", "[dsp][transport]")
 {
     HeavyHarness h;
     h.set ("host_playing", 0.0f);
-    h.setAllSteps (9.0f); // stretcher everywhere
+    h.setAllSteps (9.0f);
     for (int i = 0; i < 8; ++i)
     {
         h.tick (i % 16);
@@ -190,37 +156,6 @@ TEST_CASE ("master filter: three modes shape the wet path", "[dsp][filter]")
     REQUIRE (filteredRms (2.0f, 220.0f) > ref * 0.4f);    // BP@220 passes 220
 }
 
-TEST_CASE ("tie: a spanned effect differs from re-triggered and dry", "[dsp][span]")
-{
-    auto runPattern = [] (float step1, float step2, int span1)
-    {
-        HeavyHarness h;
-        h.set ("host_playing", 0.0f);
-        h.setAllSteps (0.0f);
-        h.set ("step_1", step1);
-        h.set ("step_2", step2);
-        h.run (0.1);
-        std::vector<float> out;
-        for (int bar = 0; bar < 2; ++bar)
-            for (int s = 0; s < 16; ++s)
-            {
-                h.set ("glitch_spansteps", (float) (s == 0 ? span1 : 1));
-                h.tick (s);
-                auto o = h.run (0.125);
-                out.insert (out.end(), o.begin(), o.end());
-            }
-        return out;
-    };
-
-    auto spanned = runPattern (9.0f, 10.0f, 2);    // stretcher tied across 2 steps
-    auto retriggered = runPattern (9.0f, 9.0f, 1); // two separate 1-step stretchers
-    auto dry = runPattern (0.0f, 0.0f, 1);
-
-    REQUIRE (maxDiff (spanned, dry) > 0.05f);        // span audibly glitches
-    REQUIRE (maxDiff (retriggered, dry) > 0.05f);
-    REQUIRE (maxDiff (spanned, retriggered) > 0.02f); // and differs from re-triggering
-}
-
 TEST_CASE ("post stage: per-effect pan, filter and envelope shape the wet path", "[dsp][post]")
 {
     auto channelRms = [] (const std::vector<float>& v, int ch)
@@ -231,7 +166,7 @@ TEST_CASE ("post stage: per-effect pan, filter and envelope shape the wet path",
         return (float) std::sqrt (s / (double) n);
     };
 
-    // Pan hard left: right channel starves while the stretcher plays.
+    // Pan hard left: right channel starves.
     {
         HeavyHarness h;
         h.setAllSteps (9.0f);
@@ -297,9 +232,9 @@ TEST_CASE ("master: drive mix, resonance and filter mix are live", "[dsp][master
     REQUIRE (rms (hpBypassed) > rms (clean) * 0.8f);
 }
 
-TEST_CASE ("effects 1 to 8: the patch plays them dry, as JUCE plays the effects", "[dsp][fx]")
+TEST_CASE ("effects: the patch plays them all dry, as JUCE plays them", "[dsp][fx]")
 {
-    for (float effect : { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f })
+    for (float effect : { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f })
     {
         HeavyHarness dry, wet;
         dry.setAllSteps (0.0f);
@@ -308,127 +243,4 @@ TEST_CASE ("effects 1 to 8: the patch plays them dry, as JUCE plays the effects"
         wet.set ("host_playing", 1.0f);
         REQUIRE (maxDiff (dry.run (1.0), wet.run (1.0)) < 1e-6f);
     }
-}
-
-TEST_CASE ("smoothing: block-rate parameter jumps stay bounded", "[dsp][fx]")
-{
-    struct Site
-    {
-        const char* param;
-        float fx, lo, hi, factor;
-    };
-    const Site sites[] = {
-        { "fx_stretch_speed", 9.0f, 0.1f, 1.0f, 1.5f },
-    };
-
-    for (const auto& s : sites)
-    {
-        DYNAMIC_SECTION (s.param)
-        {
-            auto maxStep = [] (const std::vector<float>& v)
-            {
-                float m = 0;
-                for (size_t i = 2; i < v.size(); i += 2)
-                    m = std::max (m, std::fabs (v[i] - v[i - 2]));
-                return m;
-            };
-
-            auto runToggling = [&s] (bool toggle)
-            {
-                HeavyHarness h;
-                h.set ("host_playing", 1.0f);
-                h.setAllSteps (s.fx);
-                h.set (s.param, s.hi);
-                h.run (0.5);
-                std::vector<float> out;
-                for (int b = 0; b < SR / BLOCK; ++b)
-                {
-                    if (toggle)
-                        h.set (s.param, (b & 1) != 0 ? s.lo : s.hi);
-                    auto o = h.run ((double) BLOCK / SR);
-                    out.insert (out.end(), o.begin(), o.end());
-                }
-                return out;
-            };
-
-            auto toggled = runToggling (true);
-            auto steady = runToggling (false);
-            REQUIRE (allFinite (toggled));
-            REQUIRE (maxStep (toggled) < std::max (s.factor * maxStep (steady), 0.05f));
-        }
-    }
-}
-
-TEST_CASE ("seed: fixed seed reproduces chaos", "[dsp][seq]")
-{
-    auto chaosRun = [] (float seed)
-    {
-        HeavyHarness h;
-        h.set ("seq_seed", seed);
-        h.setAllSteps (0.0f);
-        h.set ("seq_chaos", 1.0f);
-        h.set ("host_playing", 1.0f);
-        h.run (0.5);
-        return h.run (1.5);
-    };
-    auto a = chaosRun (42.0f);
-    auto b = chaosRun (42.0f);
-    auto c = chaosRun (43.0f);
-    REQUIRE (allFinite (a));
-    REQUIRE (maxDiff (a, b) < 1e-6f);
-    REQUIRE (maxDiff (a, c) > 0.01f);
-}
-
-TEST_CASE ("gates: equal-power crossfade between correlated steps", "[dsp][fx]")
-{
-    // Dry and the stretcher at full speed carry near-identical
-    // audio, so the sqrt fade law shows as a ~sqrt(2) envelope
-    // bump at the crossfade midpoint. Linear gates would stay flat at 1.
-    HeavyHarness h;
-    h.set ("host_playing", 0.0f);
-    h.setAllSteps (0.0f);
-    h.set ("step_2", 9.0f);
-    h.set ("fx_stretch_speed", 1.0f);
-    h.run (0.5);
-
-    float worstBump = 1.0f;
-    float steadyPeak = 0.0f;
-    for (int t = 0; t < 16; ++t)
-    {
-        h.set ("glitch_spansteps", 1.0f);
-        h.tick (t % 2); // alternate dry <-> stretcher
-        auto o = h.run (0.125);
-        if (t < 2)
-            continue; // let the alternation establish itself
-        float bump = 0.0f, steady = 0.0f;
-        for (size_t i = 0; i < o.size(); i += 2)
-        {
-            const double ms = 1000.0 * (double) (i / 2) / SR;
-            if (ms < 25.0)
-                bump = std::max (bump, std::fabs (o[i]));
-            else if (ms > 35.0)
-                steady = std::max (steady, std::fabs (o[i]));
-        }
-        worstBump = std::min (worstBump, bump);
-        steadyPeak = std::max (steadyPeak, steady);
-    }
-    REQUIRE (worstBump > 0.58f);  // sqrt fades: ~0.707 peak on a 0.5 input
-    REQUIRE (worstBump < 0.75f);  // and bounded, no runaway
-    REQUIRE (steadyPeak < 0.56f); // steady-state stays unity
-}
-
-TEST_CASE ("stretcher: consecutive steps scrub instead of click", "[dsp][fx]")
-{
-    // Each step start rewinds the read pointer by half a step; the lop~ slew
-    // turns that skip into a fast tape flick. Unslewed it was a 0.5 jump.
-    HeavyHarness h;
-    h.set ("host_playing", 1.0f);
-    h.setAllSteps (9.0f);
-    auto out = h.run (2.0);
-    REQUIRE (allFinite (out));
-
-    float worst = 0;
-    for (size_t i = (size_t) (0.15 * SR) * 2 + 2; i < out.size(); i += 2)
-        worst = std::max (worst, std::fabs (out[i] - out[i - 2]));
-    REQUIRE (worst < 0.25f);
 }

@@ -7,11 +7,11 @@
 #include <string>
 #include <vector>
 
-// The "Glitch 2" versions of the nine effects: an independent implementation
-// of how Glitch 2's effects behave, for A/B comparison with the Pd versions.
+// The nine effects. They started as an independent implementation of how
+// Glitch 2's effects behave, and took in the best of OpenGlitch's own.
 // Free of JUCE so it can be tested on its own.
 //
-// The engine sits in front of the Pd patch's dry path. While no Glitch 2
+// The engine sits in front of the Pd patch's dry path. While no
 // effect is playing it passes the input through untouched; a trigger fades
 // from there into the effect over 1 ms, and back again at the end. Like the
 // original, every effect starts from a clean state at its trigger: it only
@@ -102,8 +102,9 @@ struct Settings
     // 8 Delay
     double delayTime = 0.25, delayFeedback = 0.5; // feedback also sets the first echo's level
     // 9 Stretcher
-    double strSpeed = 0.25, strGrain = 25.0, strSmooth = 0.5, strJitter = 0.0, strGm = 0.0; // grain, gm in ms
+    double strSpeed = 0.25, strGrain = 25.0, strSmooth = 0.5, strGm = 0.0; // grain, gm in ms
     double strAttack = 2.5, strRelease = 25.0;
+    bool strKeepPitch = true;
 
     // Per-effect output strip, index 1..9.
     struct Strip
@@ -339,13 +340,14 @@ public:
         gatePhase = 0.0;
         gateOpen = true;
         gatePos = gateFade = 0;
-        grains = {};
+        grain = {};
+        pitchKept = s.strKeepPitch ? 1.0 : 0.0;
         stretchPos = 0.0;
         sliceLeft = 0.0;
         head = tail = 0;
         headDir = tailDir = 1;
         sliceFade = sliceFadeLength = 0;
-        k1.value = effect == 2 ? s.modFreq : s.lofiFreq;
+        k1.value = effect == 2 ? s.modFreq : effect == 6 ? s.lofiFreq : s.strSpeed;
         k2.value = s.modDepth;
         k3.value = s.modOsc;
         k4.value = s.modSpread;
@@ -391,7 +393,7 @@ public:
             case 6: wet = lofi (in, s); break;
             case 7: wet = gater (in, s, curve); break;
             case 8: break; // the input plays on, and Echoes adds the rest
-            case 9: wet = stretcher (in, s, curve, rng); break;
+            case 9: wet = stretcher (in, s, curve); break;
             default: return in;
         }
         const auto out = strip.process (wet, in, s.strip[(size_t) effect]);
@@ -670,38 +672,53 @@ private:
     }
 
     // Grains play at normal speed (so pitch holds) while the point they start
-    // from creeps through the recording. Each channel has its own grain clock.
-    Frame stretcher (Frame in, const Settings& s, const SCurve& curve, Random& rng) noexcept
+    // from creeps through the recording.
+    // Without KEEP PITCH that point is simply played, like slowed-down tape.
+    Frame stretcher (Frame in, const Settings& s, const SCurve& curve) noexcept
     {
         record (in);
         const double env = follower.step ((std::abs (in.l) + std::abs (in.r)) * 0.5);
-        double out[2];
-        for (int ch = 0; ch < 2; ++ch)
+        const double speed = k1.step (s.strSpeed, smoothing);
+        if (pitchKept <= 0.0) // the grains start over when they come back in
         {
-            auto& g = grains[(size_t) ch];
-            if (g.clock == 0)
-            {
-                const double ms = s.strGrain + env * s.strGm;
-                const double spread = ms * (1.0 - s.strJitter) + rng.next() * ms * 2.0 * s.strJitter;
-                g.length = std::max (1, (int) (sr * 0.001 * std::clamp (spread, 1.0, 100.0)));
-                g.start = (int) stretchPos;
-                g.fade = std::clamp ((int) (g.length * s.strSmooth), std::min ((int) (sr * 0.001), g.length), g.length);
-            }
-            double v = read (ch, g.start + g.clock);
-            if (g.clock < g.fade)
-            {
-                const double c = curve ((double) g.clock / g.fade);
-                v = v * c + read (ch, g.tail + g.clock) * (1.0 - c);
-            }
-            if (++g.clock >= g.length)
-            {
-                g.tail = g.start + g.length;
-                g.clock = 0;
-            }
-            out[ch] = v;
+            grain = {};
+            grain.tail = (int) stretchPos;
         }
-        stretchPos = std::min (stretchPos + s.strSpeed, (double) capacity);
-        return { out[0], out[1] };
+        Frame out;
+        if (pitchKept > 0.0 || s.strKeepPitch)
+            out = playGrain (s, env, curve);
+        if (pitchKept < 1.0 || ! s.strKeepPitch)
+            out = blend (playTape (speed, curve), out, pitchKept);
+        pitchKept = std::clamp (pitchKept + (s.strKeepPitch ? 1.0 : -1.0) / (sr * 0.001), 0.0, 1.0);
+        stretchPos = std::min (stretchPos + speed, (double) capacity);
+        return out;
+    }
+    Frame playGrain (const Settings& s, double env, const SCurve& curve) noexcept
+    {
+        auto& g = grain;
+        if (g.clock == 0)
+        {
+            g.length = std::max (1, (int) (sr * 0.001 * std::clamp (s.strGrain + env * s.strGm, 1.0, 100.0)));
+            g.start = (int) stretchPos;
+            g.fade = std::clamp ((int) (g.length * s.strSmooth), std::min ((int) (sr * 0.001), g.length), g.length);
+        }
+        Frame out = read (g.start + g.clock);
+        if (g.clock < g.fade)
+            out = blend (read (g.tail + g.clock), out, curve ((double) g.clock / g.fade));
+        if (++g.clock >= g.length)
+        {
+            g.tail = g.start + g.length;
+            g.clock = 0;
+        }
+        return out;
+    }
+    Frame playTape (double speed, const SCurve& curve) const noexcept
+    {
+        const int i = (int) stretchPos;
+        const double f = stretchPos - i, gain = speed < 0.01 ? curve (speed * 100.0) : 1.0; // no stuck DC while stopped
+        auto at = [&] (int ch, int k) { return read (ch, std::clamp (k, 0, written - 1)); };
+        return { gain * catmullRom (at (0, i - 1), at (0, i), at (0, i + 1), at (0, i + 2), f),
+                 gain * catmullRom (at (1, i - 1), at (1, i), at (1, i + 1), at (1, i + 2), f) };
     }
 
     double sr = 44100.0, span = 1.0, beat = 22050.0, smoothing = 1.0 / 64.0;
@@ -722,8 +739,8 @@ private:
     double holdPhase = 0.0; Frame held;                     // lofi
     double gatePhase = 0.0; bool gateOpen = true; int gatePos = 0, gateFade = 0; // gater
     struct Grain { int clock = 0, length = 1, fade = 1, start = 0, tail = 0; };
-    std::array<Grain, 2> grains {};
-    double stretchPos = 0.0;                                // stretcher
+    Grain grain;
+    double stretchPos = 0.0, pitchKept = 1.0;                              // stretcher
 
     OutputStrip strip;
 };

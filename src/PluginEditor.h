@@ -325,8 +325,7 @@ private:
     std::vector<std::unique_ptr<Knob>> knobs;
     std::array<std::vector<Knob*>, 10> knobsForEffect;
 
-    // The A/B switch between the two versions of the shown effect, and the
-    // Glitch 2 version's own controls. Selectors sit after the knobs.
+    // Selectors sit after the knobs.
     struct Selector
     {
         juce::ComboBox box;
@@ -334,13 +333,9 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> attachment;
     };
     Selector* addSelector (const char* paramID, const char* name, const char* tooltip);
-    void chooseVersion (bool useGlitch2);
-    void showVersion (bool isGlitch2);
-    std::array<std::vector<Knob*>, 10> knobsForGlitch2;
-    std::array<Selector*, 10> selectorForGlitch2 {};
+    std::array<Selector*, 10> selectorForEffect {};
     std::vector<std::unique_ptr<Selector>> selectors;
-    juce::TextButton glitch2Button { "GLITCH 2" }, openGlitchButton { "OPENGLITCH" };
-    std::unique_ptr<juce::ParameterAttachment> versionAttachment;
+    void showControls();
 
     // Controls that are only needed now and then sit behind the MORE button,
     // which swaps them in for the main ones.
@@ -349,9 +344,12 @@ private:
     bool showingMore = false;
     const std::vector<Knob*>& shownKnobs() const;
 
-    // The Reverser's there-and-back switch.
-    juce::TextButton bounceButton { "BOUNCE" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bounceAttachment;
+    // The Reverser's there-and-back switch, and the Stretcher's choice between
+    // grains and tape.
+    juce::TextButton bounceButton { "BOUNCE" }, keepPitchButton { "KEEP PITCH" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bounceAttachment, keepPitchAttachment;
+    void addToggle (juce::TextButton&, std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>&,
+                    const char* paramID, int effect, const char* tooltip);
 
     // Ties the Retrigger's FINAL length to its INITIAL one. Moving FINAL
     // on its own breaks the link.
@@ -360,10 +358,11 @@ private:
     float retrigStart = 0.0f, retrigEnd = 0.0f;
     bool retrigLinked = false;
 
-    // Grays out knobs that do nothing at another parameter's current value.
+    // Grays out knobs that do nothing at other parameters' current values.
+    using Condition = std::pair<const char*, std::function<bool (float)>>;
+    void grayOutUnless (std::vector<Condition> conditions, std::vector<Knob*> dependents);
     void grayOutUnless (const char* paramID, std::vector<Knob*> dependents, std::function<bool (float)> used);
     std::vector<std::unique_ptr<juce::ParameterAttachment>> grayOutAttachments;
-    bool showingGlitch2 = true;
     juce::Label title, blurb;
 
     // Per-effect output strip: rebinds to the selected effect's fxN_* params.

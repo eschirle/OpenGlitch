@@ -1,7 +1,7 @@
 // Renders short demo WAVs of the engine — the whole demo pattern plus each
 // effect soloed — for A/B listening against the original dBlue Glitch 1.3 in
-// a DAW. Drives the Heavy context directly through the test harness, feeding
-// a deterministic drum loop (kick / snare / hats on a 16th grid) so the
+// a DAW. Runs the whole plugin at its default settings, feeding a
+// deterministic drum loop (kick / snare / hats on a 16th grid) so the
 // glitching has transients to chew on instead of a bare sine.
 //
 //   OpenGlitchRender [output-dir]     (default: renders/ under the cwd)
@@ -10,13 +10,11 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_events/juce_events.h>
 
-#include "TestHelpers.h"
-
-using testutil::HeavyHarness;
-using testutil::SR;
+#include "PluginProcessor.h"
 
 namespace
 {
+constexpr int SR = 48000;
 constexpr int stepSamples = 6000; // one 16th at 120bpm, and a multiple of 8
 constexpr double twoPi = 6.283185307179586;
 
@@ -81,64 +79,45 @@ std::vector<float> makeDrumLoop (int totalSamples)
     return interleaved;
 }
 
-// Feeds a slice of the interleaved input through the Heavy context.
-void processChunk (HeavyHarness& h, const std::vector<float>& input, int start, int numSamples,
-                   std::vector<float>& out)
+struct PlayHead : juce::AudioPlayHead
 {
-    float inL[512], inR[512], outL[512], outR[512];
-    float* ins[4] = { inL, inR, inL, inR };
-    float* outs[2] = { outL, outR };
-    for (int done = 0; done < numSamples;)
+    double ppq = 0.0;
+    juce::Optional<PositionInfo> getPosition() const override
     {
-        const int n = std::min (512, numSamples - done);
-        for (int i = 0; i < n; ++i)
-        {
-            inL[i] = input[(size_t) (start + done + i) * 2];
-            inR[i] = input[(size_t) (start + done + i) * 2 + 1];
-        }
-        hv_process (h.hv, ins, outs, n);
-        for (int i = 0; i < n; ++i)
-        {
-            out.push_back (outL[i]);
-            out.push_back (outR[i]);
-        }
-        done += n;
+        PositionInfo info;
+        info.setBpm (120.0);
+        info.setIsPlaying (true);
+        info.setPpqPosition (ppq);
+        return info;
     }
-}
+};
 
-std::vector<float> renderFree (const std::function<void (HeavyHarness&)>& setup, double seconds)
+// Plays the demo pattern (no cells) or a pattern of 16th cells.
+std::vector<float> render (const std::vector<int>& cells, double seconds)
 {
-    HeavyHarness h;
-    if (setup)
-        setup (h);
-    h.set ("host_playing", 1.0f); // after the pattern lands, so bar one is correct
-    const int total = ((int) (seconds * SR) / 512) * 512;
+    constexpr int block = 512;
+    OpenGlitchAudioProcessor processor;
+    PlayHead playHead;
+    processor.setPlayHead (&playHead);
+    processor.setPlayConfigDetails (2, 2, (double) SR, block);
+    if (! cells.empty())
+        processor.setLoopCells (cells);
+    processor.prepareToPlay ((double) SR, block);
+
+    const int total = ((int) (seconds * SR) / block) * block;
     const auto input = makeDrumLoop (total);
     std::vector<float> out;
     out.reserve ((size_t) total * 2);
-    processChunk (h, input, 0, total, out);
-    return out;
-}
-
-// Manual ticks with per-step span values, locked to the 125ms musical grid.
-std::vector<float> renderTicked (const std::function<void (HeavyHarness&)>& setup,
-                                 const std::array<int, 16>& spans, int bars)
-{
-    HeavyHarness h;
-    h.set ("host_playing", 0.0f);
-    if (setup)
-        setup (h);
-    h.run (0.1);
-
-    const int total = bars * 16 * stepSamples;
-    const auto input = makeDrumLoop (total);
-    std::vector<float> out;
-    out.reserve ((size_t) total * 2);
-    for (int s = 0; s < bars * 16; ++s)
+    juce::AudioBuffer<float> audio (2, block);
+    juce::MidiBuffer midi;
+    for (int start = 0; start < total; start += block)
     {
-        h.set ("glitch_spansteps", (float) spans[(size_t) (s % 16)]);
-        h.tick (s % 16);
-        processChunk (h, input, s * stepSamples, stepSamples, out);
+        for (int i = 0; i < block * 2; ++i)
+            audio.setSample (i % 2, i / 2, input[(size_t) (start * 2 + i)]);
+        playHead.ppq = (double) start / SR * 2.0;
+        processor.processBlock (audio, midi);
+        for (int i = 0; i < block * 2; ++i)
+            out.push_back (audio.getSample (i % 2, i / 2));
     }
     return out;
 }
@@ -177,49 +156,28 @@ int main (int argc, char** argv)
 
     struct Scene
     {
-        const char* name;
-        std::function<std::vector<float>()> render;
+        juce::String name;
+        std::vector<int> cells;
     };
-
-    auto solo = [] (float fx, std::function<void (HeavyHarness&)> extra = {})
+    std::vector<Scene> scenes { { "demo", {} } };
+    // Each effect across beats 1 and 3, with a dry beat after each.
+    static const char* const names[] = { "tapestop", "modulator", "retrigger", "shuffler", "reverser",
+                                         "crusher", "gater", "delay", "stretcher" };
+    for (int effect = 1; effect <= 9; ++effect)
     {
-        return [fx, extra] {
-            return renderFree ([fx, extra] (HeavyHarness& h)
-            {
-                h.setAllSteps (fx);
-                if (extra)
-                    extra (h);
-            }, 4.0);
-        };
-    };
-
-    // A stretch span across half a bar, twice per bar, dry in between —
-    // the tie-drag gesture the stretcher is really for.
-    auto stretchSpans = [] (HeavyHarness& h)
-    {
-        h.setAllSteps (0.0f);
-        for (int s : { 1, 9 })
-        {
-            h.set (("step_" + std::to_string (s)).c_str(), 9.0f);
-            for (int t = s + 1; t < s + 4; ++t)
-                h.set (("step_" + std::to_string (t)).c_str(), 10.0f);
-        }
-    };
-
-    const Scene scenes[] = {
-        { "demo", [] { return renderFree ({}, 4.0); } },
-        { "fx9_stretcher", solo (9.0f) },
-        // Scenes exercising the 1.0 parity fixes:
-        { "stretcher_span", [&stretchSpans] { return renderTicked (stretchSpans,
-              { 4, 1, 1, 1, 1, 1, 1, 1, 4, 1, 1, 1, 1, 1, 1, 1 }, 2); } },
-    };
+        std::vector<int> cells (16, 0);
+        for (int start : { 0, 8 })
+            for (int k = 0; k < 4; ++k)
+                cells[(size_t) (start + k)] = k == 0 ? effect : OpenGlitchAudioProcessor::tieValue;
+        scenes.push_back ({ "fx" + juce::String (effect) + "_" + names[effect - 1], cells });
+    }
 
     int failures = 0;
     for (const auto& scene : scenes)
     {
-        const auto file = outDir.getChildFile (juce::String (scene.name) + ".wav");
-        const bool ok = writeWav (file, scene.render());
-        std::printf ("%-22s %s\n", scene.name, ok ? file.getFullPathName().toRawUTF8() : "FAILED");
+        const auto file = outDir.getChildFile (scene.name + ".wav");
+        const bool ok = writeWav (file, render (scene.cells, 4.0));
+        std::printf ("%-22s %s\n", scene.name.toRawUTF8(), ok ? file.getFullPathName().toRawUTF8() : "FAILED");
         failures += ok ? 0 : 1;
     }
     return failures == 0 ? 0 : 1;

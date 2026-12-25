@@ -28,7 +28,7 @@ enum Target
     crushFreq = reverseOut + numOutputs, crushBits, crushFm, crushAttack, crushRelease, crushOut,
     gateStep = crushOut + numOutputs, gateSmooth, gateDuty, gateOut,
     delayTime = gateOut + numOutputs, delayFeedback, delayOut,
-    stretchSpeed = delayOut + numOutputs, stretchOut,
+    stretchSpeed = delayOut + numOutputs, stretchGrain, stretchSmooth, stretchGm, stretchAttack, stretchRelease, stretchOut,
     lfo1Rate = stretchOut + numOutputs, lfo1Depth, numTargets
 };
 constexpr int outputsOf[9] = { tapeOut, modOut, retrigOut, shuffleOut, reverseOut, crushOut, gateOut, delayOut, stretchOut };
@@ -64,7 +64,7 @@ inline bool hasOwnRange (int target)
     switch (target)
     {
         case filterFreq: case drive: case chaos: case modFreq: case retrigPitch: case gateDuty:
-        case crushFreq: case crushBits: case delayFeedback: case stretchSpeed: return true;
+        case crushFreq: case crushBits: case delayFeedback: return true;
         default: return false;
     }
 }
@@ -85,7 +85,6 @@ inline float applyMod (int target, float base, double c)
         case crushFreq:     return std::clamp (base * (float) std::exp2 (3.0 * c), 1.0f, 22050.0f);
         case crushBits:     return std::clamp (base + 7.5f * (float) c, 1.0f, 16.0f);
         case delayFeedback: return std::clamp (base + 0.5f * (float) c, 0.0f, 0.95f);
-        case stretchSpeed:  return std::clamp (base + 0.45f * (float) c, 0.1f, 1.0f);
         default:            return base;
     }
 }

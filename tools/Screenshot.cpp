@@ -97,11 +97,6 @@ int main (int argc, char** argv)
         setParam (set.upToFirstOccurrenceOf ("=", false, false).toRawUTF8(),
                   set.fromFirstOccurrenceOf ("=", false, false).getFloatValue());
 
-    // "--original" shows OpenGlitch's own version of the effects.
-    if (flag ("--original"))
-        for (int n = OpenGlitchAudioProcessor::firstWithTwoVersions; n <= 9; ++n)
-            setParam (("fx" + juce::String (n) + "_engine").toRawUTF8(), 1.0f);
-
     processor.setPlayConfigDetails (2, 2, 48000.0, 512);
     processor.prepareToPlay (48000.0, 512);
     juce::AudioBuffer<float> audio (2, 512);

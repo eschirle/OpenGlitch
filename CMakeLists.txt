@@ -269,13 +269,18 @@ if(OPENGLITCH_BUILD_TOOLS)
     # Listening harness: renders the demo pattern and each effect solo to
     # WAVs (build/renders/) for manual A/B against the original Glitch 1.3.
     juce_add_console_app(OpenGlitchRender PRODUCT_NAME "OpenGlitchRender")
-    target_sources(OpenGlitchRender PRIVATE tools/RenderDemos.cpp)
-    target_include_directories(OpenGlitchRender PRIVATE tests)
+    target_sources(OpenGlitchRender PRIVATE
+        tools/RenderDemos.cpp
+        src/PluginProcessor.cpp
+        src/PluginEditor.cpp)
+    target_include_directories(OpenGlitchRender PRIVATE src)
     target_compile_definitions(OpenGlitchRender PRIVATE
         JUCE_WEB_BROWSER=0
-        JUCE_USE_CURL=0)
+        JUCE_USE_CURL=0
+        OPENGLITCH_VERSION="${PROJECT_VERSION}")
     target_link_libraries(OpenGlitchRender PRIVATE
         OpenGlitchDSP
+        OpenGlitchAssets
         juce::juce_audio_utils
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)

@@ -54,7 +54,7 @@ not in 1.0.
 | 8 Delay | Feedback | `g2_delay_feedback`; one more echo rings past the region | Adapted |
 | 8 Delay | Dry Vol / Wet Vol | `fx8_mix` / `fx8_gain` | Adapted |
 | 8 Delay | Separation | — | Deferred |
-| 9 Stretcher | Divisor / Amount / X-Fade | `fx_stretch_speed` | Adapted — single speed control |
+| 9 Stretcher | Divisor / Amount / X-Fade | `g2_str_grain` / `g2_str_speed` / `g2_str_smooth` | Adapted — KEEP PITCH picks grains or tape |
 
 ## Per-effect column footer (all 9 effects)
 

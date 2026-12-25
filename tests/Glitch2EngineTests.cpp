@@ -1,4 +1,4 @@
-// The Glitch 2 versions of the effects, driven directly. The input is a ramp
+// The effects (Glitch2Engine.h), driven directly. The input is a ramp
 // that encodes time, so an output sample says which moment is being played.
 #include <catch2/catch_test_macros.hpp>
 
@@ -246,6 +246,44 @@ TEST_CASE ("glitch2: stretcher slows time and keeps the pitch", "[glitch2]")
     // Inside a grain time runs at normal speed; from grain to grain at 0.25x.
     REQUIRE (std::abs (timeOf (out[0][24900]) - timeOf (out[0][24400]) - 500.0) < 3.0);
     REQUIRE (std::abs (timeOf (out[0][36100]) - timeOf (out[0][24100]) - 3000.0) < 3.0);
+}
+
+TEST_CASE ("glitch2: without KEEP PITCH the stretcher slows down like tape", "[glitch2]")
+{
+    for (double speed : { 0.25, 0.5, 1.0 })
+    {
+        INFO ("speed " << speed);
+        Rig rig;
+        rig.settings.strKeepPitch = false;
+        rig.settings.strSpeed = speed;
+        rig.settings.strGrain = 3.0; // unused
+        rig.engine->trigger (9, 8 * sixteenth, 0);
+        const auto out = rig.run (40000, ramp);
+        for (int i = 100; i < 40000; i += 77) // every moment, not just on average
+            REQUIRE (std::abs (timeOf (out[0][(size_t) i]) - i * speed) < 0.1);
+    }
+    // Stopped, it falls silent instead of holding a level.
+    Rig rig;
+    rig.settings.strKeepPitch = false;
+    rig.settings.strSpeed = 0.0;
+    rig.engine->trigger (9, 8 * sixteenth, 0);
+    REQUIRE (std::abs (rig.run (4000, full)[0][3000]) < 1.0e-6f);
+}
+
+TEST_CASE ("glitch2: switching KEEP PITCH while the stretcher plays doesn't click", "[glitch2]")
+{
+    Rig rig;
+    rig.engine->trigger (9, 32 * sixteenth, 0);
+    std::vector<float> in (512), l (512), r (512), out;
+    for (int b = 0; b < 200; ++b)
+    {
+        for (int i = 0; i < 512; ++i)
+            in[(size_t) i] = tone (b * 512 + i);
+        rig.settings.strKeepPitch = b % 10 < 5;
+        rig.engine->process (in.data(), in.data(), l.data(), r.data(), 512, rig.settings, 120.0);
+        out.insert (out.end(), l.begin(), l.end());
+    }
+    REQUIRE (largestStep (out, 0, (int) out.size()) < 0.05f);
 }
 
 TEST_CASE ("glitch2: gater opens for DUTY of every step, with soft edges", "[glitch2]")
@@ -505,7 +543,7 @@ TEST_CASE ("glitch2: block size doesn't change the sound", "[glitch2]")
         auto render = [effect] (int block)
         {
             Rig rig;
-            rig.settings.strJitter = 0.5;
+            rig.settings.strGm = 20.0;
             rig.settings.strip[(size_t) effect].filter = 1;
             rig.engine->seed (9);
             rig.engine->trigger (effect, 20000.0, 333);
@@ -528,7 +566,7 @@ TEST_CASE ("glitch2: extreme settings stay finite at every sample rate", "[glitc
                 s.tapeDown = s.tapeUp = 4.0 / 64.0;
                 s.modFm = s.lofiFm = e > 0 ? 10000.0 : -10000.0;
                 s.retrigDecay = 2.0 * e;
-                s.modOsc = s.modSpread = s.shufReverse = s.gateSmooth = s.strSmooth = s.strJitter = e;
+                s.modOsc = s.modSpread = s.shufReverse = s.gateSmooth = s.strSmooth = e;
                 s.gateDuty = 0.05 + 0.9 * e;
                 s.retrigPitch = e > 0 ? 2.0 : 0.25;
                 s.retrigGlide = 2.0 * e;
@@ -541,6 +579,7 @@ TEST_CASE ("glitch2: extreme settings stay finite at every sample rate", "[glitc
                 s.delayFeedback = 0.95 * e;
                 s.strSpeed = e;
                 s.strGm = e * 100.0 - 50.0;
+                s.strKeepPitch = extreme == 0;
                 s.strip[(size_t) effect] = { 1 + extreme * 3, e > 0 ? 20000.0 : 100.0, e, 1.0, 2.0 };
                 auto engine = std::make_unique<glitch2::Engine>();
                 engine->prepare (rate);

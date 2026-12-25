@@ -74,18 +74,6 @@ public:
     float getOutputPeak (int index) const noexcept { return outputPeaks[(size_t) index & 255]; }
     int getOutputPeakIndex() const noexcept { return outputPeakIndex.load (std::memory_order_relaxed); }
 
-    // Only the Stretcher (9) comes in two versions for A/B comparison,
-    // picked by their "fxN_engine" parameter: the Pd one, or the Glitch 2 one
-    // (the default; see Glitch2Engine.h). Switching while the effect plays
-    // restarts it. The first eight only have the C++ version.
-    static constexpr int firstWithTwoVersions = 9;
-    bool usesGlitch2 (int effect) const noexcept
-    {
-        if (effect < firstWithTwoVersions)
-            return effect >= 1;
-        return effect <= 9 && engineRaw[effect - 1]->load (std::memory_order_relaxed) < 0.5f;
-    }
-
     // Sequencer modes. Loop repeats the pattern (up to 4 bars); Song plays the
     // whole song, where every placed effect sounds exactly once, at its own
     // spot. The mode is the automatable "seq_mode" parameter.
@@ -140,7 +128,7 @@ public:
     void setLoopCells (const std::vector<int>& cells);
 
     // The longest region an effect can play at the current tempo and
-    // settings, in ticks (0 = no limit). See glitch::maxRegionMs.
+    // settings, in ticks (0 = no limit). See regionLimit.
     std::int32_t getMaxRegionTicks (int effect) const noexcept;
     // The session's meter: the host's time signature when it reports one,
     // otherwise the manual one (saved with the session). See glitch::Meter.
@@ -279,7 +267,6 @@ private:
     juce::RangedAudioParameter* lengthParam = nullptr;
     std::atomic<float>* lengthRaw = nullptr;
     std::atomic<float>* swingRaw = nullptr;
-    std::atomic<float>* stretchSpeedRaw = nullptr;
     int activeSlot = 0;
     bool loadingPattern = false;
     std::atomic<bool> patternEdited { false }, patternSelected { false };
@@ -287,22 +274,19 @@ private:
     static void heavySendHook (HeavyContextInterface* context, const char* sendName,
                                hv_uint32_t sendHash, const HvMessage* msg);
 
-    // The Glitch 2 engine and its parameters.
+    // The effects (Glitch2Engine.h) and their parameters.
     enum G2Param { tapeDown, tapeUp, tapeMode, modFreq, modDepth, modOsc, modFm, modAttack, modRelease, modSpread,
                    retrigStart, retrigEnd, retrigGlide, retrigDecay, retrigPitch, retrigLink,
                    shufSize, shufRange, shufReverse,
                    revLength, revBounce, lofiFreq, lofiBits, lofiType, lofiFm, lofiAttack, lofiRelease,
                    gateStep, gateSmooth, gateDuty, delayTime, delayFeedback,
-                   strSpeed, strGrain, strSmooth, strJitter, strGm, strAttack, strRelease, numG2Params };
+                   strSpeed, strGrain, strSmooth, strGm, strAttack, strRelease, strKeepPitch, numG2Params };
     static const char* const g2Ids[numG2Params];
     void updateG2Settings();
     std::int32_t regionLimit (int effect, double bpm) const noexcept;
     glitch2::Engine g2;
     glitch2::Settings g2Settings;             // rebuilt every block
-    std::atomic<float>* engineRaw[9] = {}; // null for effects with one version
     std::atomic<float>* g2Raw[numG2Params] = {};
-    int activeEffect = 0;       // audio thread: the last effect triggered
-    bool activeIsG2 = false;    // and which version it started in
     float chaosNow = 0.0f;      // chaos with its LFO; rolled here, not in Pd
     juce::Random chaosRng;
     int lastSeed = -1;
@@ -346,21 +330,12 @@ private:
     juce::NormalisableRange<float> modRange[lfo::numTargets]; // of the knobs behind the targets
     float modulate (int target, float value) const noexcept;
     float outputKnob (int effect, lfo::Output knob) const noexcept; // with its LFOs
-    float postKnob (int effect, int k) const noexcept               // the same for the Pd strip: mode, then the knobs
-    {
-        return k == 0 ? postRaw[effect - 1][0]->load (std::memory_order_relaxed) : outputKnob (effect, (lfo::Output) (k - 1));
-    }
     std::atomic<float>* lfoRaw[2][4] = {}; // [lfo][shape, rate, depth, target]
     std::atomic<float>* modSyncRaw = nullptr;
 
-    // Per-effect output stage (shared glitch_post receivers): the firing
-    // effect's stored settings are dispatched with each trigger, and live
-    // knob tweaks of the sounding effect stream immediately.
-    void pushPostParameters();
+    // Per-effect output strips.
     std::atomic<float>* postRaw[9][5] = {}; // [effect][mode, freq, pan, mix, gain]
-    hv_uint32_t postHash[5] = {};
-    int activePostEffect = 0; // audio thread; 0 = dry/neutral
-    float lastSentPost[5] = {};
+    int activeEffect = 0; // audio thread: the last one triggered; 0 = dry
     std::atomic<float>* seedRaw = nullptr;
     int dicePressCount = 0;
 

@@ -73,14 +73,6 @@ struct Harness
     // The active loop pattern as 16th cells (0 dry, 1..9 effect, 10 Tie),
     // steps counted from 1. setSteps writes a whole pattern at once: written
     // one by one, a Tie set before its trigger would have nothing to continue.
-    // Plays the Pd versions of the effects instead of the Glitch 2 ones.
-    // The effects before firstWithTwoVersions only have the one version.
-    void useOpenGlitch()
-    {
-        for (int n = OpenGlitchAudioProcessor::firstWithTwoVersions; n <= 9; ++n)
-            setParam ("fx" + juce::String (n) + "_engine", 1.0f);
-    }
-
     void setAllSteps (float v) { proc.setLoopCells (std::vector<int> (16, (int) v)); }
     void setSteps (std::initializer_list<std::pair<int, int>> values)
     {
@@ -898,9 +890,7 @@ TEST_CASE ("timeline gestures snap to the chosen grid and stop at effect limits"
     const auto most = h.proc.getMaxRegionTicks (5);
     REQUIRE (most == 120 * T16);
     REQUIRE (h.proc.getMaxRegionTicks (7) == 0);
-    h.useOpenGlitch();
-    REQUIRE (h.proc.getMaxRegionTicks (5) == most); // it has the one version
-    REQUIRE (h.proc.getMaxRegionTicks (9) == (std::int32_t) (9900.0 / 0.75 / 125.0 * T16));
+    REQUIRE (h.proc.getMaxRegionTicks (9) == most);
     view.drawRegion (5, 64 * T16, 65 * T16);
     view.resizeRegion (64 * T16, 64 * T16, 200 * T16);
     REQUIRE (h.proc.getSongRegions().back().length == most);
@@ -1181,12 +1171,12 @@ TEST_CASE ("lfo targets: every knob of the finished effects and the master secti
             REQUIRE (params.insert (t.param).second);
         }
     }
-    // Switches rather than knobs, and the Stretcher's knobs until it has one version.
-    const std::set<juce::String> without { "g2_tape_mode", "g2_retrig_link", "g2_rev_bounce", "g2_lofi_type" };
+    // Switches rather than knobs.
+    const std::set<juce::String> without { "g2_tape_mode", "g2_retrig_link", "g2_rev_bounce", "g2_lofi_type", "g2_str_keep_pitch" };
     for (auto* p : h.proc.getParameters())
     {
         const auto id = dynamic_cast<juce::AudioProcessorParameterWithID*> (p)->paramID;
-        const bool effectKnob = id.startsWith ("g2_") && ! id.startsWith ("g2_str_") && without.count (id) == 0;
+        const bool effectKnob = id.startsWith ("g2_") && without.count (id) == 0;
         const bool floatKnob = dynamic_cast<juce::AudioParameterFloat*> (p) != nullptr
                                && (id.startsWith ("master_") || (id.startsWith ("fx") && ! id.startsWith ("fx_")));
         INFO (id);
@@ -1204,7 +1194,7 @@ TEST_CASE ("lfo targets: every knob of the finished effects and the master secti
              { lfo::crushFreq, "g2_lofi_freq" }, { lfo::crushRelease, "g2_lofi_release" }, { lfo::crushOut, "fx6_post_freq" },
              { lfo::gateStep, "g2_gate_step" }, { lfo::gateDuty, "g2_gate_duty" }, { lfo::gateOut, "fx7_post_freq" },
              { lfo::delayTime, "g2_delay_time" }, { lfo::delayFeedback, "g2_delay_feedback" }, { lfo::delayOut + lfo::outGain, "fx8_gain" },
-             { lfo::stretchSpeed, "g2_str_speed" }, { lfo::stretchOut + lfo::outSweep, "fx9_sweep_amt" } })
+             { lfo::stretchSpeed, "g2_str_speed" }, { lfo::stretchRelease, "g2_str_release" }, { lfo::stretchOut + lfo::outSweep, "fx9_sweep_amt" } })
         REQUIRE (targets[(size_t) target].param == param);
 }
 
@@ -1245,6 +1235,7 @@ TEST_CASE ("lfo targets: each one is heard, and only on its own effect", "[host]
         h.setParam ("g2_shuf_reverse", 0.5f);
         h.setParam ("g2_rev_length", 8.0f);
         h.setParam ("g2_lofi_fm", 3000.0f);
+        h.setParam ("g2_str_gm", 20.0f);
         h.setParam ("lfo1_rate", 2.0f); // 1/4
         h.setParam ("lfo1_target", (float) target);
         h.setParam ("lfo1_depth", depth);
@@ -1572,81 +1563,59 @@ struct DirtyCounter : juce::AudioProcessorListener
 };
 
 // ---------------------------------------------------------------------------
-// The two versions of each effect (A/B)
+// The effects and their controls
 // ---------------------------------------------------------------------------
-TEST_CASE ("versions: every effect starts on Glitch 2, and both versions sound", "[host][versions]")
+TEST_CASE ("effects: every one sounds as it comes", "[host][fx]")
 {
     for (int effect = 1; effect <= 9; ++effect)
     {
         INFO ("effect " << effect);
-        const int versions = effect < OpenGlitchAudioProcessor::firstWithTwoVersions ? 1 : 2;
-        std::vector<float> rendered[2];
-        for (int version = 0; version < versions; ++version)
-        {
-            Harness h;
-            REQUIRE (h.proc.usesGlitch2 (effect)); // the default
-            if (version == 1)
-                h.useOpenGlitch();
-            h.setParam ("seq_seed", 3.0f);
-            auto cells = std::vector<int> (16, OpenGlitchAudioProcessor::tieValue);
-            cells[0] = effect;
-            h.proc.setLoopCells (cells);
-            h.playhead.playing = true;
-            std::vector<float> in;
-            rendered[version] = h.run (2.0, &in);
-            REQUIRE (allFinite (rendered[version]));
-            REQUIRE (maxDiff (rendered[version], in) > 0.05f);
-        }
-        if (versions == 2)
-            REQUIRE (maxDiff (rendered[0], rendered[1]) > 0.02f);
-    }
-}
-
-TEST_CASE ("versions: switching while the effect plays is heard at once", "[host][versions]")
-{
-    // A stretcher at full speed, so doing nothing, in the Glitch 2 version only.
-    Harness h;
-    auto cells = std::vector<int> (16, OpenGlitchAudioProcessor::tieValue);
-    cells[0] = 9;
-    h.proc.setLoopCells (cells);
-    h.setParam ("g2_str_speed", 1.0f);
-    h.playhead.playing = true;
-    h.run (0.5);
-    auto change = [&]
-    {
+        Harness h;
+        h.setParam ("seq_seed", 3.0f);
+        auto cells = std::vector<int> (16, OpenGlitchAudioProcessor::tieValue);
+        cells[0] = effect;
+        h.proc.setLoopCells (cells);
+        h.playhead.playing = true;
         std::vector<float> in;
-        const auto out = h.run (0.2, &in);
-        return maxDiff (out, in);
-    };
-    const float plain = change();
-    h.setParam ("fx9_engine", 1.0f);
-    h.run (0.05);
-    REQUIRE (change() > plain + 0.1f);
-    h.setParam ("fx9_engine", 0.0f);
-    h.run (0.05);
-    REQUIRE (change() < plain + 0.01f);
+        const auto out = h.run (2.0, &in);
+        REQUIRE (allFinite (out));
+        REQUIRE (maxDiff (out, in) > 0.05f);
+    }
 }
 
-TEST_CASE ("versions: the A/B switch hides for effects with one version", "[host][ui][versions]")
+TEST_CASE ("stretcher: KEEP PITCH is on to begin with, and grays out the grains when off", "[host][ui]")
 {
     Harness h;
-    REQUIRE (h.proc.apvts.getParameter ("fx1_engine") == nullptr);
-    REQUIRE (h.proc.apvts.getParameter ("fx2_engine") == nullptr);
-    REQUIRE (h.proc.apvts.getParameter ("fx3_engine") == nullptr);
-    REQUIRE (h.proc.apvts.getParameter ("fx4_engine") == nullptr);
-    REQUIRE (h.proc.apvts.getParameter ("fx5_engine") == nullptr);
-    REQUIRE (h.proc.apvts.getParameter ("fx6_engine") == nullptr);
-    REQUIRE (h.proc.apvts.getParameter ("fx7_engine") == nullptr);
-    REQUIRE (h.proc.apvts.getParameter ("fx8_engine") == nullptr);
     EffectPanel panel (h.proc.apvts);
-    for (int effect : { 1, 2, 3, 4, 5, 6, 7, 8, 1, 9 })
-    {
-        INFO ("effect " << effect);
-        panel.setEffect (effect);
-        REQUIRE (panel.findChildWithID ("versionGlitch2")->isVisible() == (effect >= OpenGlitchAudioProcessor::firstWithTwoVersions));
-        REQUIRE (panel.findChildWithID ("versionOpenGlitch")->isVisible() == (effect >= OpenGlitchAudioProcessor::firstWithTwoVersions));
-        REQUIRE (panel.findChildWithID ("g2_tape_down")->isVisible() == (effect == 1));
-    }
+    auto child = [&] (const char* id) { return panel.findChildWithID (id); };
+    auto* keep = dynamic_cast<juce::Button*> (child ("g2_str_keep_pitch"));
+    auto* more = dynamic_cast<juce::Button*> (child ("moreControls"));
+    REQUIRE (keep != nullptr);
+    REQUIRE_FALSE (keep->isVisible());
+    panel.setEffect (9);
+    REQUIRE (keep->isVisible());
+    REQUIRE (keep->getToggleState());
+    for (auto* id : { "g2_str_speed", "g2_str_grain", "g2_str_smooth" })
+        REQUIRE (child (id)->isVisible());
+    for (auto* id : { "g2_str_gm", "g2_str_attack", "g2_str_release" })
+        REQUIRE_FALSE (child (id)->isVisible());
+
+    more->onClick();
+    REQUIRE_FALSE (keep->isVisible());
+    REQUIRE_FALSE (child ("g2_str_speed")->isVisible());
+    for (auto* id : { "g2_str_gm", "g2_str_attack", "g2_str_release" })
+        REQUIRE (child (id)->isVisible());
+    REQUIRE_FALSE (child ("g2_str_attack")->isEnabled()); // GM is 0
+    h.setParam ("g2_str_gm", 10.0f);
+    REQUIRE (child ("g2_str_attack")->isEnabled());
+
+    keep->setToggleState (false, juce::sendNotificationSync);
+    REQUIRE (h.proc.apvts.getRawParameterValue ("g2_str_keep_pitch")->load() < 0.5f);
+    for (auto* id : { "g2_str_grain", "g2_str_smooth", "g2_str_gm", "g2_str_attack", "g2_str_release" })
+        REQUIRE_FALSE (child (id)->isEnabled());
+    REQUIRE (child ("g2_str_speed")->isEnabled());
+    keep->setToggleState (true, juce::sendNotificationSync);
+    REQUIRE (child ("g2_str_release")->isEnabled());
 }
 
 TEST_CASE ("shuffler: playback starting on it doesn't replay the last take", "[host]")
@@ -1665,7 +1634,7 @@ TEST_CASE ("reverser: BOUNCE is off to begin with, and the button turns it on", 
 {
     Harness h;
     EffectPanel panel (h.proc.apvts);
-    auto* bounce = dynamic_cast<juce::Button*> (panel.findChildWithID ("revBounce"));
+    auto* bounce = dynamic_cast<juce::Button*> (panel.findChildWithID ("g2_rev_bounce"));
     REQUIRE (bounce != nullptr);
     panel.setEffect (4);
     REQUIRE_FALSE (bounce->isVisible());
@@ -1866,7 +1835,7 @@ TEST_CASE ("modulator: SYNC follows the tempo and the meter, loudest on the beat
     REQUIRE (worstError (5.0f, 120.0, 1.0 / 3.0, 3) < 0.02f);
 }
 
-TEST_CASE ("versions: Tapestop's SPEED UP is grayed out only in Stop mode", "[host][ui][versions]")
+TEST_CASE ("tapestop: SPEED UP is grayed out only in Stop mode", "[host][ui]")
 {
     Harness h;
     EffectPanel panel (h.proc.apvts);
@@ -1884,27 +1853,33 @@ TEST_CASE ("versions: Tapestop's SPEED UP is grayed out only in Stop mode", "[ho
     }
 }
 
-TEST_CASE ("versions: chaos plays both versions, and the choice is saved", "[host][versions][state]")
+TEST_CASE ("chaos: plays effects on an empty grid, the same ones for the same seed", "[host][seq]")
 {
-    Harness h;
-    h.setAllSteps (0.0f);
-    h.setParam ("seq_seed", 5.0f);
-    h.setParam ("seq_chaos", 1.0f);
-    h.playhead.playing = true;
-    std::vector<float> in;
-    const auto g2 = h.run (2.0, &in);
-    REQUIRE (maxDiff (g2, in) > 0.05f);
+    auto render = [] (float seed, float chaos)
+    {
+        Harness h;
+        h.setAllSteps (0.0f);
+        h.setParam ("seq_seed", seed);
+        h.setParam ("seq_chaos", chaos);
+        h.playhead.playing = true;
+        return h.run (2.0);
+    };
+    const auto a = render (5.0f, 1.0f);
+    REQUIRE (maxDiff (a, render (5.0f, 0.0f)) > 0.05f);
+    REQUIRE (maxDiff (a, render (5.0f, 1.0f)) < 1.0e-6f);
+    REQUIRE (maxDiff (a, render (6.0f, 1.0f)) > 0.01f);
+}
 
-    h.setParam ("fx9_engine", 1.0f);
+TEST_CASE ("state: the effects' knobs are saved", "[host][state]")
+{
+    Harness h, other;
     h.setParam ("g2_retrig_decay", 0.4f);
+    h.setParam ("g2_str_keep_pitch", 0.0f);
     juce::MemoryBlock state;
     h.proc.getStateInformation (state);
-    Harness other;
     other.proc.setStateInformation (state.getData(), (int) state.getSize());
-    REQUIRE_FALSE (other.proc.usesGlitch2 (9));
-    REQUIRE (h.proc.apvts.getParameter ("fx9_engine")->getValue() > 0.5f);
-    REQUIRE (Harness().proc.usesGlitch2 (9)); // which isn't the default
     REQUIRE (std::abs (other.proc.apvts.getRawParameterValue ("g2_retrig_decay")->load() - 0.4f) < 0.001f);
+    REQUIRE (other.proc.apvts.getRawParameterValue ("g2_str_keep_pitch")->load() < 0.5f);
 }
 
 TEST_CASE ("undo: an edit undoes and redoes, and tells the host", "[host][undo]")
@@ -2106,17 +2081,12 @@ std::vector<ParityScenario> parityScenarios()
     song[24] = 7; song[25] = 10; song[30] = 1; song[31] = 10; song[32] = 10;
     song[40] = 9; song[41] = 10; song[42] = 10; song[43] = 10; song[50] = 6; song[60] = 8;
 
-    // The references were recorded with the Pd effects at the defaults they had then.
     auto base = [] (Harness& h)
     {
-        h.useOpenGlitch();
-        for (const auto& [id, value] : std::initializer_list<std::pair<const char*, float>> {
-                 { "fx_stretch_speed", 0.5f } })
-            h.setParam (id, value);
         for (int n = 1; n <= 9; ++n)
             h.setParam ("fx" + juce::String (n) + "_post_freq", 2000.0f);
-        // This guards the patch: effects it no longer plays leave the input alone.
-        for (int n = 1; n < OpenGlitchAudioProcessor::firstWithTwoVersions; ++n)
+        // This guards the patch, so the effects in front of it leave the input alone.
+        for (int n = 1; n <= 9; ++n)
             h.setParam ("fx" + juce::String (n) + "_mix", 0.0f);
         h.setParam ("seq_seed", 7.0f);
         h.playhead.playing = true;

@@ -56,7 +56,6 @@ TEST_CASE ("extended targets combine within their ranges", "[lfo]")
     REQUIRE_THAT (applyMod (crushFreq, 2500.0f, 1.0), WithinAbs (20000.0, 0.5));
     REQUIRE_THAT (applyMod (crushFreq, 2500.0f, -1.0), WithinAbs (312.5, 0.5));
     REQUIRE_THAT (applyMod (delayFeedback, 0.55f, 1.0), WithinAbs (0.95, 1e-4));
-    REQUIRE_THAT (applyMod (stretchSpeed, 0.5f, -1.0), WithinAbs (0.1, 1e-4));
     REQUIRE_THAT (lengthFactor (1.0), WithinAbs (0.5, 1e-9)); // up is shorter
     REQUIRE_THAT (lengthFactor (-2.0), WithinAbs (2.0, 1e-9)); // two LFOs together go no further
 
