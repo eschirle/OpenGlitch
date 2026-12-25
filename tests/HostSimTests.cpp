@@ -1255,7 +1255,7 @@ TEST_CASE ("lfo targets: each one is heard, and only on its own effect", "[host]
                 effect = e;
         if (target == lfo::chaos)
             continue; // picks other effects, at the next region
-        if (target == lfo::stepEnv) // taken up at each region's start
+        if (target == lfo::stepEnv || target == lfo::smooth) // taken up at each region's start
         {
             REQUIRE (maxDiff (render (effect, target, 1.0f, true), render (effect, target, 0.0f, true)) > 0.003f);
             continue;
@@ -1643,6 +1643,28 @@ TEST_CASE ("reverser: BOUNCE is off to begin with, and the button turns it on", 
     REQUIRE_FALSE (bounce->getToggleState());
     bounce->setToggleState (true, juce::sendNotificationSync);
     REQUIRE (h.proc.apvts.getRawParameterValue ("g2_rev_bounce")->load() > 0.5f);
+}
+
+TEST_CASE ("smooth: 1 ms to begin with and at least, and longer blends the regions", "[host][smooth]")
+{
+    Harness h;
+    auto* p = h.proc.apvts.getParameter ("seq_smooth");
+    REQUIRE (p != nullptr);
+    REQUIRE (std::abs (h.proc.apvts.getRawParameterValue ("seq_smooth")->load() - 1.0f) < 1.0e-6f);
+    REQUIRE (std::abs (p->convertFrom0to1 (0.0f) - 1.0f) < 1.0e-6f);
+    auto render = [] (float ms)
+    {
+        Harness rig;
+        rig.setAllSteps (0.0f);
+        rig.setSteps ({ { 3, 6 }, { 4, 7 }, { 8, 5 } });
+        if (ms > 0.0f)
+            rig.setParam ("seq_smooth", ms);
+        rig.playhead.playing = true;
+        return rig.run (1.5);
+    };
+    const auto untouched = render (0.0f);
+    REQUIRE (maxDiff (untouched, render (1.0f)) < 1.0e-6f);
+    REQUIRE (maxDiff (untouched, render (30.0f)) > 0.05f);
 }
 
 TEST_CASE ("time knobs: smooth and in ms with Snap off, note to note otherwise", "[host][ui][snap]")

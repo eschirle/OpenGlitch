@@ -351,6 +351,53 @@ TEST_CASE ("glitch2: delay is heard for one more echo after the region, however 
             }
 }
 
+TEST_CASE ("glitch2: SMOOTH sets how long regions take to blend", "[glitch2]")
+{
+    // A closed gate against a steady input shows the fade itself.
+    auto fadeTime = [] (double ms, double span)
+    {
+        Rig rig;
+        rig.settings.smooth = ms;
+        rig.settings.strip[7].gain = 0.0;
+        rig.engine->trigger (7, span, 1000);
+        const auto out = rig.run (6000, full)[0];
+        int i = 1000;
+        while (i < 6000 && out[(size_t) i] > 1.0e-6f)
+            ++i;
+        return i - 1000;
+    };
+    for (double ms : { 1.0, 5.0, 30.0 })
+        REQUIRE (std::abs (fadeTime (ms, 6000.0) - ms * 48.0) < 3.0 + ms);
+    REQUIRE (std::abs (fadeTime (0.0, 6000.0) - 48) < 4);   // never shorter than 1 ms
+    REQUIRE (std::abs (fadeTime (30.0, 480.0) - 480) < 14); // nor longer than the region
+}
+
+TEST_CASE ("glitch2: a long SMOOTH doesn't click, even when regions cut it short", "[glitch2]")
+{
+    for (int effect = 1; effect <= 9; ++effect)
+        for (int gap : { 333, 700, 1500 }) // samples from one region to the next
+            for (bool claimLonger : { false, true })
+            {
+                INFO ("effect " << effect << " gap " << gap << " claims longer " << claimLonger);
+                auto render = [&] (float (*input) (int))
+                {
+                    Rig rig;
+                    rig.settings.smooth = 30.0;
+                    rig.settings.modFreq = 1.0;
+                    rig.settings.lofiFreq = 22050.0;
+                    rig.settings.lofiBits = 16.0;
+                    for (int k = 0; k < 40; ++k)
+                        rig.engine->trigger (k % 3 == 2 ? 0 : k % 3 == 1 ? 1 + effect % 9 : effect,
+                                             claimLonger ? 6000.0 : (double) gap, 9000 + k * gap);
+                    return rig.run (9000 + 45 * gap, input)[0];
+                };
+                const auto out = render (tone);
+                for (float v : out)
+                    REQUIRE (std::abs (v) < 1.5f);
+                REQUIRE (largestStep (out, 8900, (int) out.size()) < 0.1f);
+            }
+}
+
 TEST_CASE ("glitch2: delay echoes past the end of a region are half as loud", "[glitch2]")
 {
     // A hit every 1/16, so that every echo stands alone at the start of a step.

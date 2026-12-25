@@ -2872,8 +2872,8 @@ MasterPanel::MasterPanel (juce::AudioProcessorValueTreeState& state)
               "Master filter cutoff.");
     addFader (state, "master_filter_mix", "F.MIX", juce::Colour (0xff4dd0e1),
               "Blend of the filtered signal.");
-    addFader (state, "seq_declick", "CLICK", juce::Colour (0xffa1887f),
-              "De-click time: smooths the joins at step boundaries.");
+    addFader (state, "seq_smooth", "SMOOTH", juce::Colour (0xffa1887f),
+              "Fade from one region to the next. 1 ms is tight; longer blends them.");
     addFader (state, "seq_stepenv", "ENV", juce::Colour (0xff90a4ae),
               "Per-step fade-in/fade-out envelope.");
 

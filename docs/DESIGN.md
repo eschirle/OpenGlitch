@@ -57,8 +57,8 @@ the limit.
 
 ## Sequencer and effects
 
-Nine effects; only one sounds at a time, gated in with equal-power
-crossfades (De-Click, 1–30 ms). Effect indices:
+Nine effects; only one sounds at a time, faded in with
+crossfades (SMOOTH, 1–30 ms). Effect indices:
 
 | # | Effect | Character | Controls |
 |---|--------|-----------|----------|
@@ -141,8 +141,9 @@ plays the recording at SPEED instead, as OpenGlitch's did, so the pitch drops to
 They live in `src/Glitch2Engine.h`, free of JUCE and Pd. The engine sits in
 front of the patch (inputs 3 and 4 of `main.pd`). It passes the input through
 untouched until a region triggers an effect. It has the effects' output strips
-(a four-pole filter with Glitch 2's default resonance) and its own 1 ms fades,
-so De-Click has nothing left to smooth.
+(a four-pole filter with Glitch 2's default resonance) and the fades between
+regions: SMOOTH sets them, up to the region's own length, with 1 ms as default
+and minimum. The Delay fades what it takes in the same way.
 
 Its other effects start clean at every trigger and know only the audio since
 then. TapeStop, Reverser and Stretcher regions can be 15 s long; the others have no limit.

@@ -215,7 +215,7 @@ const std::vector<OpenGlitchAudioProcessor::LfoTarget>& OpenGlitchAudioProcessor
         };
         add ("Master", { { "Chaos", "seq_chaos" }, { "Drive", "master_drive" }, { "Drive Mix", "master_drive_mix" },
                          { "Resonance", "master_reso" }, { "Filter Freq", "master_lowpass" }, { "Filter Mix", "master_filter_mix" },
-                         { "Filter Sweep", "master_sweep_amt" }, { "Step Envelope", "seq_stepenv" },
+                         { "Filter Sweep", "master_sweep_amt" }, { "Smooth", "seq_smooth" }, { "Step Envelope", "seq_stepenv" },
                          { "Master Mix", "master_mix" }, { "Volume", "master_volume" } });
         add ("TapeStop", { { "Tape Slow Down", "g2_tape_down" }, { "Tape Speed Up", "g2_tape_up" } });
         addOutputs ("TapeStop", "Tape");
@@ -295,8 +295,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::cr
         juce::AudioParameterFloatAttributes().withStringFromValueFunction (
             [] (float v, int) { return juce::String ((int) std::round (v * 200.0f)) + " %"; })));
     sequencer->addChild (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("seq_declick", 1), "De-Click",
-        juce::NormalisableRange<float> (1.0f, 30.0f), 5.0f,
+        juce::ParameterID ("seq_smooth", 1), "Smooth",
+        juce::NormalisableRange<float> (1.0f, 30.0f), 1.0f,
         juce::AudioParameterFloatAttributes().withLabel ("ms").withStringFromValueFunction (
             [] (float v, int) { return juce::String (v, 1); })));
     sequencer->addChild (std::make_unique<juce::AudioParameterFloat> (
@@ -429,7 +429,7 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
     jassert (bypassParam != nullptr);
 
     static const char* const linkedIds[] = {
-        "seq_chaos", "seq_length", "seq_swing", "seq_declick", "seq_stepenv", "seq_seed",
+        "seq_chaos", "seq_length", "seq_swing", "seq_stepenv", "seq_seed",
         "master_drive", "master_drive_mix", "master_lowpass", "master_filter_type",
         "master_reso", "master_filter_mix", "master_mix", "bypass"
     };
@@ -469,6 +469,7 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
         for (int k = 0; k < 5; ++k)
             postRaw[n][k] = apvts.getRawParameterValue ("fx" + juce::String (n + 1) + "_" + postIds[k]);
     seedRaw = apvts.getRawParameterValue ("seq_seed");
+    smoothRaw = apvts.getRawParameterValue ("seq_smooth");
     for (int i = 0; i < numG2Params; ++i)
     {
         g2Raw[i] = apvts.getRawParameterValue (g2Ids[i]);
@@ -1259,6 +1260,7 @@ void OpenGlitchAudioProcessor::updateG2Settings()
     };
 
     auto& s = g2Settings;
+    s.smooth = modulate (lfo::smooth, smoothRaw->load (std::memory_order_relaxed));
     s.tapeDown = modulatedBeats (tapeDown, glitch2::tapeNotes(), lfo::tapeDown);
     s.tapeUp = modulatedBeats (tapeUp, glitch2::tapeNotes(), lfo::tapeUp);
     s.tapeMode = index (tapeMode);

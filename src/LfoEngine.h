@@ -19,7 +19,7 @@ enum Output { outFreq = 0, outPan, outMix, outGain, outSweep, numOutputs };
 enum Target
 {
     off = 0,
-    chaos, drive, driveMix, resonance, filterFreq, filterMix, masterSweep, stepEnv, masterMix, volume,
+    chaos, drive, driveMix, resonance, filterFreq, filterMix, masterSweep, smooth, stepEnv, masterMix, volume,
     tapeDown, tapeUp, tapeOut,
     modFreq = tapeOut + numOutputs, modDepth, modFm, modOsc, modSpread, modAttack, modRelease, modOut,
     retrigInitial = modOut + numOutputs, retrigFinal, retrigGlide, retrigDecay, retrigPitch, retrigOut,

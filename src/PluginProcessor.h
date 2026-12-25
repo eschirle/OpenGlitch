@@ -353,6 +353,7 @@ private:
     std::atomic<float>* postRaw[9][5] = {}; // [effect][mode, freq, pan, mix, gain]
     int activeEffect = 0; // audio thread: the last one triggered; 0 = dry
     std::atomic<float>* seedRaw = nullptr;
+    std::atomic<float>* smoothRaw = nullptr;
     int dicePressCount = 0;
 
     // Filter sweep envelopes: shape+amount per effect and for the master

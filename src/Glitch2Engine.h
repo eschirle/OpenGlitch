@@ -109,6 +109,8 @@ inline double positionOf (const NoteList& notes, double beats)
 
 struct Settings
 {
+    double smooth = 1.0; // ms: the fade from one region to the next
+
     // 1 TapeStop
     double tapeDown = -1.0, tapeUp = 4.0;             // beats (see Note)
     int tapeMode = 1;                                 // stop/start, stop, start/stop, start
@@ -813,6 +815,7 @@ public:
         from = clock; // earlier echoes ring out, but don't repeat again
     }
     void stop() noexcept { playing = false; }
+    void fadeOver (double samples) noexcept { fadeStep = 1.0 / std::max (1.0, samples); }
     void clear() noexcept { ringing = playing = false; }
     bool active() const noexcept { return ringing; }
 
@@ -830,7 +833,7 @@ public:
         const double pos = (double) clock - delay;
         const auto i = (long long) std::floor (pos);
 
-        // What goes in, and what repeats, open and close over 1 ms.
+        // What goes in, and what repeats, open and close with the region's fade.
         feed = towards (feed, playing);
         repeat = towards (repeat, playing && pos >= (double) from);
         if (playing || feed > 0.0)
@@ -886,7 +889,7 @@ public:
             v.prepare (sr);
         echoes.prepare (sr);
         history.prepare ((int) (sr * historySeconds));
-        fadeLength = std::max (1, (int) (sr * 0.001));
+        fadeLength = shortFade = std::max (1, (int) (sr * 0.001));
         now = 0;
         reset();
     }
@@ -900,6 +903,8 @@ public:
         effects[0] = effects[1] = 0;
         echoes.clear();
         fade = fadeLength;
+        cutShort = false;
+        jumpFade = shortFade;
     }
 
     // Playback starts over: what played before it is out of reach.
@@ -951,7 +956,7 @@ public:
             }
             const float l = inL[i], r = inR[i];
             history.push (l, r);
-            if (effects[(size_t) current] == 0 && fade >= fadeLength && ! echoes.active()) // bit-exact while idle
+            if (effects[(size_t) current] == 0 && fade >= fadeLength && jumpFade >= shortFade && ! echoes.active()) // bit-exact while idle
             {
                 outL[i] = l;
                 outR[i] = r;
@@ -965,6 +970,18 @@ public:
                 const double g = curve ((double) fade++ / fadeLength);
                 out = { old.l + (out.l - old.l) * g, old.r + (out.r - old.r) * g };
             }
+            if (cutShort)
+            {
+                cutShort = false;
+                jump = { heard.l - out.l, heard.r - out.r };
+                jumpFade = 0;
+            }
+            if (jumpFade < shortFade)
+            {
+                const double g = 1.0 - curve ((double) jumpFade++ / shortFade);
+                out = { out.l + jump.l * g, out.r + jump.r * g };
+            }
+            heard = out;
             if (echoes.active())
             {
                 const Frame echo = echoes.process (in, settings);
@@ -988,15 +1005,24 @@ private:
         return effects[(size_t) v] > 0 ? voices[(size_t) v].process (in, history, settings, curve, rng) : in;
     }
 
-    // The old voice (or the input) fades out over 1 ms as the new one comes in.
+    // The old voice (or the input) fades out as the new one comes in, over
+    // SMOOTH's time but no longer than the region. There are only two voices, so
+    // an event that still catches a fade under way drops the older one and
+    // smooths over the jump that leaves.
     void fire (const Event& e) noexcept
     {
+        double length = sr * 0.001 * std::max (1.0, settings.smooth);
+        if (e.span > 0.0)
+            length = std::min (length, std::max (sr * 0.001, e.span));
+        echoes.fadeOver (length);
         if (e.effect == 8)
             echoes.start (settings, beat);
         else
             echoes.stop();
         if (e.effect == 0 && effects[(size_t) current] == 0)
             return;
+        cutShort = fade > 0 && fade < fadeLength;
+        fadeLength = std::max (1, (int) length);
         current = 1 - current;
         effects[(size_t) current] = e.effect;
         if (e.effect > 0)
@@ -1016,7 +1042,9 @@ private:
     Echoes echoes;
     History history;
     std::array<int, 2> effects {};
-    int current = 0, fade = 0, fadeLength = 44;
+    int current = 0, fade = 0, fadeLength = 44, shortFade = 44, jumpFade = 44; // the short one is 1 ms
+    bool cutShort = false;
+    Frame heard, jump;
     std::array<Event, maxEvents> events {};
     int numEvents = 0;
 };

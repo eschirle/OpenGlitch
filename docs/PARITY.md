@@ -11,7 +11,7 @@ not in 1.0.
 |---|---|---|
 | Amount | `master_mix` (MIX fader) | Adapted — one wet/dry blend instead of Amount + Output Mix |
 | Seed | `seq_seed` (SEED box) | Implemented — also seeds chaos and the shuffler; 0 = fresh seed each session |
-| De-Click | `seq_declick` (CLICK fader, 1–30 ms) | Implemented — drives every effect gate's equal-power crossfade |
+| De-Click | `seq_smooth` (SMOOTH fader, 1–30 ms) | Implemented — the crossfade between regions |
 | Step Envelope (steps + mode) | `seq_stepenv` (ENV fader) | Adapted — single per-step volume decay over the step/span |
 | Overdrive Mix / Gain | `master_drive_mix` / `master_drive` | Implemented |
 | Master Filter shape row | `master_sweep_shape` + `master_sweep_amt` | Implemented — sweep envelopes per step |
