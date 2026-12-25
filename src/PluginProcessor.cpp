@@ -162,6 +162,77 @@ const char* const OpenGlitchAudioProcessor::g2Ids[numG2Params] = {
     "g2_str_speed", "g2_str_grain", "g2_str_smooth", "g2_str_jitter", "g2_str_gm", "g2_str_attack", "g2_str_release"
 };
 
+const std::vector<OpenGlitchAudioProcessor::LfoTarget>& OpenGlitchAudioProcessor::lfoTargets()
+{
+    static const auto all = []
+    {
+        // In the order of lfo::Target.
+        std::vector<LfoTarget> t { { "", "Off", "" } };
+        auto add = [&t] (const char* menu, std::initializer_list<std::pair<const char*, const char*>> knobs)
+        {
+            for (const auto& [name, param] : knobs)
+                t.push_back ({ menu, name, param });
+        };
+        auto addOutputs = [&t, effect = 0] (const char* menu, const juce::String& name) mutable
+        {
+            const auto id = "fx" + juce::String (++effect) + "_";
+            for (const auto& [knob, param] : std::initializer_list<std::pair<const char*, const char*>> {
+                     { " Filter", "post_freq" }, { " Pan", "pan" }, { " Mix", "mix" }, { " Gain", "gain" }, { " Sweep", "sweep_amt" } })
+                t.push_back ({ menu, name + knob, id + param });
+        };
+        add ("Master", { { "Chaos", "seq_chaos" }, { "Drive", "master_drive" }, { "Drive Mix", "master_drive_mix" },
+                         { "Resonance", "master_reso" }, { "Filter Freq", "master_lowpass" }, { "Filter Mix", "master_filter_mix" },
+                         { "Filter Sweep", "master_sweep_amt" }, { "Step Envelope", "seq_stepenv" },
+                         { "Master Mix", "master_mix" }, { "Volume", "master_volume" } });
+        add ("TapeStop", { { "Tape Slow Down", "g2_tape_down" }, { "Tape Speed Up", "g2_tape_up" } });
+        addOutputs ("TapeStop", "Tape");
+        add ("Modulator", { { "Mod Freq", "g2_mod_freq" }, { "Mod Depth", "g2_mod_depth" }, { "Mod Freq Mod", "g2_mod_fm" },
+                            { "Mod Osc Vol", "g2_mod_osc" }, { "Mod Spread", "g2_mod_spread" },
+                            { "Mod Attack", "g2_mod_attack" }, { "Mod Release", "g2_mod_release" } });
+        addOutputs ("Modulator", "Mod");
+        add ("Retrigger", { { "Retrig Initial", "g2_retrig_start" }, { "Retrig Final", "g2_retrig_end" },
+                            { "Retrig Glide", "g2_retrig_glide" }, { "Retrig Decay", "g2_retrig_decay" },
+                            { "Retrig Pitch", "g2_retrig_pitch" } });
+        addOutputs ("Retrigger", "Retrig");
+        add ("Shuffler", { { "Shuffle Size", "g2_shuf_size" }, { "Shuffle Range", "g2_shuf_range" },
+                           { "Shuffle Reverse", "g2_shuf_reverse" } });
+        addOutputs ("Shuffler", "Shuffle");
+        add ("Reverser", { { "Reverse Length", "g2_rev_length" } });
+        addOutputs ("Reverser", "Reverse");
+        add ("Crusher", { { "Crush Freq", "g2_lofi_freq" }, { "Crush Bits", "g2_lofi_bits" }, { "Crush Freq Mod", "g2_lofi_fm" },
+                          { "Crush Attack", "g2_lofi_attack" }, { "Crush Release", "g2_lofi_release" } });
+        addOutputs ("Crusher", "Crush");
+        add ("Gater", { { "Gate Step", "g2_gate_step" }, { "Gate Smooth", "g2_gate_smooth" }, { "Gate Duty", "g2_gate_duty" } });
+        addOutputs ("Gater", "Gate");
+        add ("Delay", { { "Delay Time", "g2_delay_time" }, { "Delay Feedback", "g2_delay_feedback" } });
+        addOutputs ("Delay", "Delay");
+        add ("Stretcher", { { "Stretch Speed", "g2_str_speed" } });
+        addOutputs ("Stretcher", "Stretch");
+        t.push_back ({ "", "LFO1 Rate", "" });
+        t.push_back ({ "", "LFO1 Depth", "" });
+        jassert ((int) t.size() == lfo::numTargets);
+        return t;
+    }();
+    return all;
+}
+
+float OpenGlitchAudioProcessor::modulate (int target, float value) const noexcept
+{
+    const float c = modContrib[target];
+    if (juce::exactlyEqual (c, 0.0f))
+        return value;
+    if (lfo::hasOwnRange (target))
+        return lfo::applyMod (target, value, (double) c);
+    const auto& range = modRange[target];
+    return range.convertFrom0to1 (juce::jlimit (0.0f, 1.0f, range.convertTo0to1 (value) + 0.5f * c));
+}
+
+float OpenGlitchAudioProcessor::outputKnob (int effect, lfo::Output knob) const noexcept
+{
+    const auto* raw = knob == lfo::outSweep ? sweepRaw[effect - 1][1] : postRaw[effect - 1][1 + knob];
+    return modulate (lfo::outputsOf[effect - 1] + knob, raw->load (std::memory_order_relaxed));
+}
+
 juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::createParameterLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
@@ -276,13 +347,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::cr
 
     const juce::StringArray shapes { "Sine", "Triangle", "Saw", "Square", "Random" };
     const juce::StringArray rates { "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars", "4 bars" };
-    const juce::StringArray targets1 { "Off", "Chaos", "Crush Bits", "Crush Rate",
-                                       "Delay Feedback", "Drive",
-                                       "Filter Freq", "Gate Duty", "Gate Rate",
-                                       "Mod Freq", "Retrig Pitch", "Retrig Rate",
-                                       "Stretch Speed" };
-    juce::StringArray targets2 = targets1;
-    targets2.addArray ({ "LFO1 Rate", "LFO1 Depth" });
+    juce::StringArray targets1, targets2;
+    for (int i = 0; i < lfo::numTargets; ++i)
+    {
+        if (i < lfo::lfo1Rate)
+            targets1.add (OpenGlitchAudioProcessor::lfoTargets()[(size_t) i].name);
+        targets2.add (OpenGlitchAudioProcessor::lfoTargets()[(size_t) i].name);
+    }
 
     for (int n = 1; n <= 2; ++n)
     {
@@ -344,7 +415,8 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
     // LFO wiring: which pushed receivers can be modulated, and the LFO params.
     static const std::pair<const char*, int> modTargets[] = {
         { "master_lowpass", lfo::filterFreq }, { "master_drive", lfo::drive },
-        { "seq_chaos", lfo::chaos },
+        { "seq_chaos", lfo::chaos }, { "seq_stepenv", lfo::stepEnv }, { "master_drive_mix", lfo::driveMix },
+        { "master_reso", lfo::resonance }, { "master_filter_mix", lfo::filterMix }, { "master_mix", lfo::masterMix },
         { "fx_stretch_speed", lfo::stretchSpeed },
     };
     for (auto& link : paramLinks)
@@ -357,6 +429,12 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
         for (int i = 0; i < 4; ++i)
             lfoRaw[n][i] = apvts.getRawParameterValue ("lfo" + juce::String (n + 1) + "_" + lfoIds[i]);
     modSyncRaw = apvts.getRawParameterValue ("fx_mod_sync");
+    for (int i = 0; i < lfo::numTargets; ++i)
+        if (const auto& id = lfoTargets()[(size_t) i].param; id.isNotEmpty())
+        {
+            jassert (apvts.getParameter (id) != nullptr);
+            modRange[i] = apvts.getParameterRange (id);
+        }
 
     static const char* const postIds[] = { "post_mode", "post_freq", "pan", "mix", "gain" };
     static const char* const postReceivers[] = { "glitch_post_mode", "glitch_post_freq",
@@ -1111,19 +1189,18 @@ void OpenGlitchAudioProcessor::updateLfos (int numSamples)
         const double phase = sweepSpanLength > 0
             ? (g16 - sweepSpanStart) / sweepSpanLength
             : 0.0;
-        auto factorFor = [&] (std::atomic<float>* shapeRaw, std::atomic<float>* amtRaw)
+        auto factorFor = [&] (std::atomic<float>* shapeRaw, float amount)
         {
             if (! sweeping)
                 return 1.0f;
             const int shape = (int) std::lround (shapeRaw->load (std::memory_order_relaxed));
             if (shape == lfo::sweepOff)
                 return 1.0f;
-            const double amount = (double) amtRaw->load (std::memory_order_relaxed);
-            return (float) std::exp2 (amount * lfo::sweepValue (shape, phase));
+            return (float) std::exp2 ((double) amount * lfo::sweepValue (shape, phase));
         };
-        masterSweepFactor = factorFor (masterSweepRaw[0], masterSweepRaw[1]);
+        masterSweepFactor = factorFor (masterSweepRaw[0], modulate (lfo::masterSweep, masterSweepRaw[1]->load (std::memory_order_relaxed)));
         postSweepFactor = activePostEffect >= 1
-            ? factorFor (sweepRaw[activePostEffect - 1][0], sweepRaw[activePostEffect - 1][1])
+            ? factorFor (sweepRaw[activePostEffect - 1][0], outputKnob (activePostEffect, lfo::outSweep))
             : 1.0f;
     }
 
@@ -1150,19 +1227,27 @@ void OpenGlitchAudioProcessor::updateG2Settings()
     {
         return notes[(size_t) juce::jlimit (0, (int) notes.size() - 1, index (p))].beats;
     };
-    // The LFO targets that have a Glitch 2 counterpart move it too.
-    auto modulated = [&] (G2Param p, lfo::Target target, double min, double max)
+    auto modulated = [&] (G2Param p, lfo::Target target) { return (double) modulate (target, (float) value (p)); };
+    // Between half and double, but no longer or shorter than the knob goes.
+    auto modulatedBeats = [&] (G2Param p, const glitch2::NoteList& notes, lfo::Target target)
     {
-        const double v = value (p);
-        return juce::exactlyEqual (modContrib[target], 0.0f) ? v
-            : juce::jlimit (min, max, (double) lfo::applyMod (target, (float) v, (double) modContrib[target]));
+        const double b = beats (p, notes);
+        if (juce::exactlyEqual (modContrib[target], 0.0f))
+            return b;
+        const double moved = b * lfo::lengthFactor ((double) modContrib[target]);
+        if (b < 0.0) // a share of the region
+            return juce::jmax (-1.0, moved);
+        double longest = 0.0;
+        for (const auto& n : notes)
+            longest = juce::jmax (longest, n.beats);
+        return juce::jlimit (notes.back().beats, longest, moved);
     };
 
     auto& s = g2Settings;
-    s.tapeDown = beats (tapeDown, glitch2::tapeNotes());
-    s.tapeUp = beats (tapeUp, glitch2::tapeNotes());
+    s.tapeDown = modulatedBeats (tapeDown, glitch2::tapeNotes(), lfo::tapeDown);
+    s.tapeUp = modulatedBeats (tapeUp, glitch2::tapeNotes(), lfo::tapeUp);
     s.tapeMode = index (tapeMode);
-    s.modFreq = modulated (modFreq, lfo::modFreq, 1.0, 5000.0);
+    s.modFreq = modulated (modFreq, lfo::modFreq);
     // Mod Sync replaces the Hz knob with a division of the tempo.
     const int sync = juce::jlimit (0, 5, (int) std::lround (modSyncRaw->load (std::memory_order_relaxed)));
     if (sync > 0)
@@ -1171,39 +1256,35 @@ void OpenGlitchAudioProcessor::updateG2Settings()
         const double hz = juce::jmax (1.0, (double) displayBpm.load (std::memory_order_relaxed)) / 15.0 / sixteenths[sync];
         s.modFreq = juce::jmin (5000.0, hz * std::exp2 (3.0 * (double) modContrib[lfo::modFreq]));
     }
-    s.modDepth = value (modDepth);
-    s.modOsc = value (modOsc);
-    s.modFm = value (modFm);
-    s.modAttack = value (modAttack);
-    s.modRelease = value (modRelease);
-    s.modSpread = value (modSpread);
-    // The LFO's Retrig Rate speeds the repeats up or down, by up to double.
-    const double retrigSpeed = lfo::applyMod (lfo::retrigRate, 1.0f, (double) modContrib[lfo::retrigRate]);
-    s.retrigStart = juce::jmin (1.5, beats (retrigStart, glitch2::retrigNotes()) / retrigSpeed);
+    s.modDepth = modulated (modDepth, lfo::modDepth);
+    s.modOsc = modulated (modOsc, lfo::modOsc);
+    s.modFm = modulated (modFm, lfo::modFm);
+    s.modAttack = modulated (modAttack, lfo::modAttack);
+    s.modRelease = modulated (modRelease, lfo::modRelease);
+    s.modSpread = modulated (modSpread, lfo::modSpread);
+    s.retrigStart = modulatedBeats (retrigStart, glitch2::retrigNotes(), lfo::retrigInitial);
     s.retrigEnd = index (retrigLink) == 1 ? s.retrigStart
-                                          : juce::jmin (1.5, beats (retrigEnd, glitch2::retrigNotes()) / retrigSpeed);
-    s.retrigPitch = lfo::applyMod (lfo::retrigPitch, (float) std::exp2 (value (retrigPitch) / 12.0),
-                                   (double) modContrib[lfo::retrigPitch]);
-    s.retrigGlide = value (retrigGlide);
-    s.retrigDecay = value (retrigDecay);
-    s.shufSize = beats (shufSize, glitch2::stepNotes());
-    s.shufRange = value (shufRange);
-    s.shufReverse = value (shufReverse);
-    s.revLength = beats (revLength, glitch2::reverseNotes());
+                                          : modulatedBeats (retrigEnd, glitch2::retrigNotes(), lfo::retrigFinal);
+    s.retrigPitch = modulate (lfo::retrigPitch, (float) std::exp2 (value (retrigPitch) / 12.0));
+    s.retrigGlide = modulated (retrigGlide, lfo::retrigGlide);
+    s.retrigDecay = modulated (retrigDecay, lfo::retrigDecay);
+    s.shufSize = modulatedBeats (shufSize, glitch2::stepNotes(), lfo::shuffleSize);
+    s.shufRange = modulated (shufRange, lfo::shuffleRange);
+    s.shufReverse = modulated (shufReverse, lfo::shuffleReverse);
+    s.revLength = modulatedBeats (revLength, glitch2::reverseNotes(), lfo::reverseLength);
     s.revBounce = index (revBounce) == 1;
-    s.lofiFreq = modulated (lofiFreq, lfo::crushRate, 1.0, 22050.0);
-    s.lofiBits = modulated (lofiBits, lfo::crushBits, 1.0, 16.0);
+    s.lofiFreq = modulated (lofiFreq, lfo::crushFreq);
+    s.lofiBits = modulated (lofiBits, lfo::crushBits);
     s.lofiUnsigned = index (lofiType) == 1;
-    s.lofiFm = value (lofiFm);
-    s.lofiAttack = value (lofiAttack);
-    s.lofiRelease = value (lofiRelease);
-    // The LFO's Gate Rate speeds the steps up or down, by up to double.
-    s.gateStep = beats (gateStep, glitch2::gateNotes()) / lfo::applyMod (lfo::gateRate, 1.0f, (double) modContrib[lfo::gateRate]);
-    s.gateSmooth = value (gateSmooth);
-    s.gateDuty = modulated (gateDuty, lfo::gateDuty, 0.05, 0.95);
-    s.delayTime = beats (delayTime, glitch2::stepNotes());
-    s.delayFeedback = modulated (delayFeedback, lfo::delayFeedback, 0.0, 0.95);
-    s.strSpeed = modulated (strSpeed, lfo::stretchSpeed, 0.0, 1.0);
+    s.lofiFm = modulated (lofiFm, lfo::crushFm);
+    s.lofiAttack = modulated (lofiAttack, lfo::crushAttack);
+    s.lofiRelease = modulated (lofiRelease, lfo::crushRelease);
+    s.gateStep = modulatedBeats (gateStep, glitch2::gateNotes(), lfo::gateStep);
+    s.gateSmooth = modulated (gateSmooth, lfo::gateSmooth);
+    s.gateDuty = modulated (gateDuty, lfo::gateDuty);
+    s.delayTime = modulatedBeats (delayTime, glitch2::stepNotes(), lfo::delayTime);
+    s.delayFeedback = modulated (delayFeedback, lfo::delayFeedback);
+    s.strSpeed = modulated (strSpeed, lfo::stretchSpeed);
     s.strGrain = value (strGrain);
     s.strSmooth = value (strSmooth);
     s.strJitter = value (strJitter);
@@ -1213,13 +1294,12 @@ void OpenGlitchAudioProcessor::updateG2Settings()
 
     for (int n = 1; n <= 9; ++n)
     {
-        auto raw = [this, n] (int k) { return (double) postRaw[n - 1][k]->load (std::memory_order_relaxed); };
         auto& strip = s.strip[(size_t) n];
-        strip.filter = (int) std::lround (raw (0));
-        strip.freq = juce::jlimit (100.0, 20000.0, raw (1) * (n == activePostEffect ? (double) postSweepFactor : 1.0));
-        strip.pan = raw (2);
-        strip.mix = raw (3);
-        strip.gain = raw (4);
+        strip.filter = (int) std::lround (postRaw[n - 1][0]->load (std::memory_order_relaxed));
+        strip.freq = juce::jlimit (100.0, 20000.0, (double) outputKnob (n, lfo::outFreq) * (n == activePostEffect ? (double) postSweepFactor : 1.0));
+        strip.pan = outputKnob (n, lfo::outPan);
+        strip.mix = outputKnob (n, lfo::outMix);
+        strip.gain = outputKnob (n, lfo::outGain);
     }
 }
 
@@ -1241,7 +1321,7 @@ void OpenGlitchAudioProcessor::pushPostParameters()
         return;
     for (int k = 0; k < 5; ++k)
     {
-        float v = postRaw[activePostEffect - 1][k]->load (std::memory_order_relaxed);
+        float v = postKnob (activePostEffect, k);
         if (k == 0 && v > 3.5f)
             v = 0.0f; // the Pd strip has no bandstop
         if (k == 1) // filter freq rides the sweep envelope
@@ -1261,8 +1341,7 @@ void OpenGlitchAudioProcessor::pushChangedParameters()
         if (link.modTarget == lfo::filterFreq)
             v *= masterSweepFactor; // sweep first; applyMod clamps to range
 
-        if (link.modTarget != lfo::off)
-            v = lfo::applyMod (link.modTarget, v, (double) modContrib[link.modTarget]);
+        v = modulate (link.modTarget, v);
 
         if (link.modTarget == lfo::chaos)
         {
@@ -1484,7 +1563,7 @@ void OpenGlitchAudioProcessor::pushTransport (int numSamples)
                 const int effect = (v >= 1 && v <= 9) ? v : 0;
                 for (int k = 0; k < 5; ++k)
                 {
-                    float pv = effect > 0 && ! g2Plays ? postRaw[effect - 1][k]->load() : neutral[k];
+                    float pv = effect > 0 && ! g2Plays ? postKnob (effect, k) : neutral[k];
                     if (k == 0 && pv > 3.5f)
                         pv = 0.0f; // the Pd strip has no bandstop
                     if (k == 1 && effect > 0 && ! g2Plays)
@@ -1493,7 +1572,7 @@ void OpenGlitchAudioProcessor::pushTransport (int numSamples)
                         const int shape = (int) std::lround (sweepRaw[effect - 1][0]->load());
                         if (shape != lfo::sweepOff)
                             pv = juce::jlimit (100.0f, 20000.0f,
-                                pv * (float) std::exp2 ((double) sweepRaw[effect - 1][1]->load()
+                                pv * (float) std::exp2 ((double) outputKnob (effect, lfo::outSweep)
                                                         * lfo::sweepValue (shape, 0.0)));
                     }
                     hv_sendMessageToReceiverV (heavy.get(), postHash[k], delayMs, "f", (double) pv);
@@ -1688,7 +1767,7 @@ void OpenGlitchAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
     // Master output volume (JUCE-side, ramped to avoid zipper noise).
     {
-        const float target = masterVolumeRaw->load (std::memory_order_relaxed);
+        const float target = modulate (lfo::volume, masterVolumeRaw->load (std::memory_order_relaxed));
         for (int ch = 0; ch < numOut && ch < buffer.getNumChannels(); ++ch)
             buffer.applyGainRamp (ch, 0, processable, lastAppliedVolume, target);
         lastAppliedVolume = target;

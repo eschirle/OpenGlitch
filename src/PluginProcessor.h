@@ -39,6 +39,11 @@ public:
     bool isMidiEffect() const override;
     double getTailLengthSeconds() const override;
 
+    // What the LFOs can move, indexed by lfo::Target: the submenu it's in, its
+    // name, and the parameter behind it. Every knob with a range belongs here.
+    struct LfoTarget { juce::String menu, name, param; };
+    static const std::vector<LfoTarget>& lfoTargets();
+
     int getNumPrograms() override;
     int getCurrentProgram() override;
     void setCurrentProgram (int index) override;
@@ -338,6 +343,13 @@ private:
     lfo::State lfoStates[2];
     juce::Random lfoRng;
     float modContrib[lfo::numTargets] = {};
+    juce::NormalisableRange<float> modRange[lfo::numTargets]; // of the knobs behind the targets
+    float modulate (int target, float value) const noexcept;
+    float outputKnob (int effect, lfo::Output knob) const noexcept; // with its LFOs
+    float postKnob (int effect, int k) const noexcept               // the same for the Pd strip: mode, then the knobs
+    {
+        return k == 0 ? postRaw[effect - 1][0]->load (std::memory_order_relaxed) : outputKnob (effect, (lfo::Output) (k - 1));
+    }
     std::atomic<float>* lfoRaw[2][4] = {}; // [lfo][shape, rate, depth, target]
     std::atomic<float>* modSyncRaw = nullptr;
 

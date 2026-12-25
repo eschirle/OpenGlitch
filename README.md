@@ -73,7 +73,8 @@ and wrapped in [JUCE 8](https://github.com/juce-framework/JUCE).
   per-pattern length and swing for odd meters and polymeter loops
 - Chaos, two one-click dice (one leaves dry gaps, one covers every step),
   and an FX randomiser with a reproducible seed
-- Two tempo-synced LFOs with a live scope — LFO 2 can modulate LFO 1's rate
+- Two tempo-synced LFOs that can move nearly every effect and master knob,
+  with a live scope — LFO 2 can modulate LFO 1's rate
   or depth for cascaded movement
 - Per-effect output strips (filter, pan, mix, gain) plus a master multimode
   filter with resonance, overdrive, and filter sweep envelopes

@@ -2564,6 +2564,30 @@ void EffectPanel::paint (juce::Graphics& g)
 // ---------------------------------------------------------------------------
 // LfoPanel
 // ---------------------------------------------------------------------------
+// One submenu per section, with an effect's output knobs below its own.
+static void fillTargetMenu (juce::PopupMenu& root, int numTargets)
+{
+    const auto& targets = OpenGlitchAudioProcessor::lfoTargets();
+    for (int i = 0; i < numTargets;)
+    {
+        const auto& section = targets[(size_t) i].menu;
+        if (section.isEmpty())
+        {
+            root.addItem (i + 1, targets[(size_t) i].name);
+            ++i;
+            continue;
+        }
+        juce::PopupMenu menu;
+        for (; i < numTargets && targets[(size_t) i].menu == section; ++i)
+        {
+            if (std::find (std::begin (lfo::outputsOf), std::end (lfo::outputsOf), i) != std::end (lfo::outputsOf))
+                menu.addSeparator();
+            menu.addItem (i + 1, targets[(size_t) i].name);
+        }
+        root.addSubMenu (section, menu);
+    }
+}
+
 LfoPanel::LfoPanel (OpenGlitchAudioProcessor& proc)
     : processor (proc)
 {
@@ -2579,7 +2603,10 @@ LfoPanel::LfoPanel (OpenGlitchAudioProcessor& proc)
             if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (
                     state.getParameter (id (param))))
             {
-                box.addItemList (choice->choices, 1);
+                if (juce::String (param) == "target")
+                    fillTargetMenu (*box.getRootMenu(), choice->choices.size());
+                else
+                    box.addItemList (choice->choices, 1);
                 addAndMakeVisible (box);
                 att = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
                     state, id (param), box);

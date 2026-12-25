@@ -325,7 +325,7 @@ public:
 
         phase = pi / 2.0;
         tapePos = 0.0;
-        tapeClock = 0;
+        tapePhase = 0.0;
         tapeUp = s.tapeMode >= 2;
         loopPos = loopTail = loopFade = loopLength = 0;
         loopRate = tailRate = 1.0;
@@ -348,6 +348,7 @@ public:
         k1.value = effect == 2 ? s.modFreq : s.lofiFreq;
         k2.value = s.modDepth;
         k3.value = s.modOsc;
+        k4.value = s.modSpread;
         configure (s, beatSamples);
     }
 
@@ -399,6 +400,7 @@ public:
     }
 
 private:
+    static constexpr double hair = 1.0e-9; // absorbs rounding in the running phases
     double samplesFor (double beats) const noexcept { return std::max (1.0, beats < 0.0 ? -beats * span : beats * beat); }
 
     void record (Frame in) noexcept
@@ -426,7 +428,7 @@ private:
     {
         record (in);
         const double length = samplesFor (tapeUp ? s.tapeUp : s.tapeDown);
-        const double ramp = curve ((double) tapeClock / length);
+        const double ramp = curve (tapePhase);
         const double rate = tapeUp ? ramp : 1.0 - ramp;
         const double gain = rate < 0.01 ? curve (rate * 100.0) : 1.0; // no stuck DC while stopped
 
@@ -437,12 +439,12 @@ private:
             out[ch] = gain * catmullRom (read (ch, std::max (0, i - 3)), read (ch, std::max (0, i - 2)),
                                          read (ch, std::max (0, i - 1)), read (ch, i), f);
         tapePos = std::min (tapePos + rate, (double) (capacity - 1));
-        if ((double) tapeClock < length)
-            ++tapeClock;
+        if (tapePhase + hair < 1.0)
+            tapePhase += 1.0 / length; // running, so a new length doesn't jump
         else if (s.tapeMode == 0 || s.tapeMode == 2) // stop/start and start/stop keep cycling
         {
             tapeUp = ! tapeUp;
-            tapeClock = 0;
+            tapePhase = 0.0;
         }
         return { out[0], out[1] };
     }
@@ -452,7 +454,7 @@ private:
         const double env = follower.step ((std::abs (in.l) + std::abs (in.r)) * 0.5);
         const double f = std::clamp (k1.step (s.modFreq, smoothing) + env * s.modFm, std::min (1.0, s.modFreq), 5000.0);
         const double depth = k2.step (s.modDepth, smoothing), osc = k3.step (s.modOsc, smoothing);
-        const double half = s.modSpread * pi / 2.0;
+        const double half = k4.step (s.modSpread, smoothing) * pi / 2.0;
         const double a = std::sin (phase - half), b = std::sin (phase + half);
         phase = std::fmod (phase + 2.0 * pi * f / sr, 2.0 * pi);
         return { in.l * (1.0 - depth + depth * a) + a * osc, in.r * (1.0 - depth + depth * b) + b * osc };
@@ -645,7 +647,6 @@ private:
     // Open for DUTY of every step, then closed.
     Frame gater (Frame in, const Settings& s, const SCurve& curve) noexcept
     {
-        constexpr double hair = 1.0e-9; // absorbs rounding in the running phase
         const double length = samplesFor (s.gateStep);
         const bool open = gatePhase + hair < s.gateDuty;
         if (open != gateOpen && gatePos >= gateFade) // very short parts wait for the last fade
@@ -709,10 +710,10 @@ private:
     int written = 0, numBefore = 0;
     long long clock = 0; // samples since the trigger
 
-    Smoother k1, k2, k3; // the effect's own smoothed knobs
+    Smoother k1, k2, k3, k4; // the effect's own smoothed knobs
     Follower follower;
     double phase = 0.0;                                     // modulator
-    double tapePos = 0.0; int tapeClock = 0; bool tapeUp = false;
+    double tapePos = 0.0; double tapePhase = 0.0; bool tapeUp = false;
     int loopPos = 0, loopTail = 0, loopFade = 0, loopLength = 0; double glide = 0.0, level = 1.0; // retrigger
     double loopStart = 0.0, loopRate = 1.0, tailStart = 0.0, tailRate = 1.0;
     double sliceLeft = 0.0;                                 // shuffler

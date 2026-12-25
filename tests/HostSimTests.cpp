@@ -1134,7 +1134,7 @@ TEST_CASE ("host: LFO on crush rate audibly animates the crusher", "[host][lfo]"
         Harness h;
         h.playhead.playing = true;
         h.setAllSteps (6.0f); // crusher everywhere
-        h.setParam ("lfo1_target", (float) lfo::crushRate);
+        h.setParam ("lfo1_target", (float) lfo::crushFreq);
         h.setParam ("lfo1_rate", 2.0f); // 1/4
         h.setParam ("lfo1_depth", lfoDepth);
         h.run (0.3);
@@ -1165,21 +1165,133 @@ TEST_CASE ("host: the delay rings once more after its region, and the host knows
     REQUIRE (maxDiff (after, in) < 0.001f);
 }
 
-TEST_CASE ("host: LFO on gate rate and gate duty move the gater", "[host][lfo]")
+TEST_CASE ("lfo targets: every knob of the finished effects and the master section has one", "[host][lfo]")
 {
-    auto render = [] (lfo::Target target, float depth)
+    Harness h;
+    const auto& targets = OpenGlitchAudioProcessor::lfoTargets();
+    REQUIRE ((int) targets.size() == lfo::numTargets);
+    std::set<juce::String> params, names;
+    for (const auto& t : targets)
+    {
+        INFO (t.name);
+        REQUIRE (names.insert (t.name).second); // the menu tells them apart by name
+        if (t.param.isNotEmpty())
+        {
+            REQUIRE (h.proc.apvts.getParameter (t.param) != nullptr);
+            REQUIRE (params.insert (t.param).second);
+        }
+    }
+    // Switches rather than knobs, and the Stretcher's knobs until it has one version.
+    const std::set<juce::String> without { "g2_tape_mode", "g2_retrig_link", "g2_rev_bounce", "g2_lofi_type" };
+    for (auto* p : h.proc.getParameters())
+    {
+        const auto id = dynamic_cast<juce::AudioProcessorParameterWithID*> (p)->paramID;
+        const bool effectKnob = id.startsWith ("g2_") && ! id.startsWith ("g2_str_") && without.count (id) == 0;
+        const bool floatKnob = dynamic_cast<juce::AudioParameterFloat*> (p) != nullptr
+                               && (id.startsWith ("master_") || (id.startsWith ("fx") && ! id.startsWith ("fx_")));
+        INFO (id);
+        if (effectKnob || floatKnob)
+            REQUIRE (params.count (id) == 1);
+    }
+    // The enum and the list line up: the first and last of every section.
+    for (const auto& [target, param] : std::initializer_list<std::pair<int, const char*>> {
+             { lfo::chaos, "seq_chaos" }, { lfo::filterFreq, "master_lowpass" }, { lfo::volume, "master_volume" },
+             { lfo::tapeDown, "g2_tape_down" }, { lfo::tapeOut, "fx1_post_freq" },
+             { lfo::modFreq, "g2_mod_freq" }, { lfo::modRelease, "g2_mod_release" }, { lfo::modOut + lfo::outSweep, "fx2_sweep_amt" },
+             { lfo::retrigInitial, "g2_retrig_start" }, { lfo::retrigPitch, "g2_retrig_pitch" }, { lfo::retrigOut, "fx3_post_freq" },
+             { lfo::shuffleSize, "g2_shuf_size" }, { lfo::shuffleReverse, "g2_shuf_reverse" }, { lfo::shuffleOut, "fx4_post_freq" },
+             { lfo::reverseLength, "g2_rev_length" }, { lfo::reverseOut, "fx5_post_freq" },
+             { lfo::crushFreq, "g2_lofi_freq" }, { lfo::crushRelease, "g2_lofi_release" }, { lfo::crushOut, "fx6_post_freq" },
+             { lfo::gateStep, "g2_gate_step" }, { lfo::gateDuty, "g2_gate_duty" }, { lfo::gateOut, "fx7_post_freq" },
+             { lfo::delayTime, "g2_delay_time" }, { lfo::delayFeedback, "g2_delay_feedback" }, { lfo::delayOut + lfo::outGain, "fx8_gain" },
+             { lfo::stretchSpeed, "g2_str_speed" }, { lfo::stretchOut + lfo::outSweep, "fx9_sweep_amt" } })
+        REQUIRE (targets[(size_t) target].param == param);
+}
+
+TEST_CASE ("lfo targets: each one is heard, and only on its own effect", "[host][lfo]")
+{
+    const auto& targets = OpenGlitchAudioProcessor::lfoTargets();
+    auto render = [] (int effect, int target, float depth, bool retriggered = false)
     {
         Harness h;
         h.playhead.playing = true;
         auto cells = std::vector<int> (16, OpenGlitchAudioProcessor::tieValue);
-        cells[0] = 7;
+        cells[0] = effect;
+        if (retriggered)
+            std::fill (cells.begin(), cells.end(), effect);
         h.proc.setLoopCells (cells);
+        h.setParam ("seq_seed", 3.0f);
+        // Everything in use, so that every knob matters.
+        const auto fx = "fx" + juce::String (effect) + "_";
+        h.setParam (fx + "post_mode", 1.0f);
+        h.setParam (fx + "sweep_shape", 3.0f);
+        h.setParam (fx + "sweep_amt", 1.0f);
+        h.setParam (fx + "mix", 0.7f);
+        h.setParam ("master_drive", 4.0f);
+        h.setParam ("master_drive_mix", 0.5f);
+        h.setParam ("master_reso", 0.4f);
+        h.setParam ("master_lowpass", 2000.0f);
+        h.setParam ("master_filter_mix", 0.5f);
+        h.setParam ("master_sweep_shape", 3.0f);
+        h.setParam ("master_mix", 0.5f);
+        h.setParam ("g2_tape_down", 6.0f);
+        h.setParam ("g2_tape_up", 6.0f);
+        h.setParam ("g2_tape_mode", 0.0f);
+        h.setParam ("g2_mod_fm", 800.0f);
+        h.setParam ("g2_mod_osc", 0.3f);
+        h.setParam ("g2_retrig_link", 0.0f);
+        h.setParam ("g2_retrig_end", 6.0f);
+        h.setParam ("g2_retrig_decay", 0.5f);
+        h.setParam ("g2_shuf_reverse", 0.5f);
+        h.setParam ("g2_rev_length", 8.0f);
+        h.setParam ("g2_lofi_fm", 3000.0f);
+        h.setParam ("lfo1_rate", 2.0f); // 1/4
         h.setParam ("lfo1_target", (float) target);
         h.setParam ("lfo1_depth", depth);
-        return h.run (1.5);
+        auto out = h.run (1.9);
+        REQUIRE (allFinite (out));
+        return out;
     };
-    for (auto target : { lfo::gateRate, lfo::gateDuty })
-        REQUIRE (maxDiff (render (target, 1.0f), render (target, 0.0f)) > 0.1f);
+    std::vector<std::vector<float>> still;
+    for (int effect = 1; effect <= 9; ++effect)
+        still.push_back (render (effect, 0, 0.0f));
+    for (int target = lfo::chaos; target < lfo::lfo1Rate; ++target)
+    {
+        INFO (targets[(size_t) target].name);
+        int effect = 1; // the master section works on any
+        for (int e = 1; e <= 9; ++e)
+            if (targets[(size_t) target].menu == glitch::effectName (e))
+                effect = e;
+        if (target == lfo::chaos)
+            continue; // picks other effects, at the next region
+        if (target == lfo::stepEnv) // taken up at each region's start
+        {
+            REQUIRE (maxDiff (render (effect, target, 1.0f, true), render (effect, target, 0.0f, true)) > 0.003f);
+            continue;
+        }
+        REQUIRE (maxDiff (render (effect, target, 1.0f), still[(size_t) effect - 1]) > 0.003f);
+        if (target > lfo::volume)
+            REQUIRE (maxDiff (render (effect % 9 + 1, target, 1.0f), still[(size_t) (effect % 9)]) < 1.0e-6f);
+    }
+}
+
+TEST_CASE ("lfo targets: the menu groups them, and picking one sets the parameter", "[host][ui][lfo]")
+{
+    Harness h;
+    LfoPanel panel (h.proc);
+    std::vector<juce::ComboBox*> boxes;
+    for (auto* child : panel.getChildren())
+        if (auto* box = dynamic_cast<juce::ComboBox*> (child); box != nullptr && box->getItemText (0) == "Off")
+            boxes.push_back (box);
+    REQUIRE (boxes.size() == 2);
+    REQUIRE (boxes[0]->getNumItems() == lfo::lfo1Rate);
+    REQUIRE (boxes[1]->getNumItems() == lfo::numTargets);
+    for (int target : { (int) lfo::delayTime, (int) lfo::tapeDown, (int) lfo::stretchOut })
+    {
+        boxes[0]->setSelectedId (target + 1, juce::sendNotificationSync);
+        REQUIRE ((int) h.proc.apvts.getRawParameterValue ("lfo1_target")->load() == target);
+        REQUIRE (boxes[0]->getText() == OpenGlitchAudioProcessor::lfoTargets()[(size_t) target].name);
+    }
 }
 
 TEST_CASE ("host: filter sweeps and master volume are audible", "[host][sweep]")

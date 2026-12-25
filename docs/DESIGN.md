@@ -161,8 +161,7 @@ the whole region (Glitch 2 itself: a 1/4 note), and the Crusher starts at 4 kHz
 (Glitch 2 itself: 11025 Hz).
 
 Chaos is rolled in the processor, not the patch, so that either version can
-play the random effect. LFO targets with a Glitch 2 counterpart (Mod Freq,
-Retrig Pitch, Retrig Rate, Crush Rate, Crush Bits, Gate Rate, Gate Duty, Delay Feedback, Stretch Speed) move both versions.
+play the random effect. Stretch Speed is the one LFO target that moves both versions of an effect.
 
 ## Output stages
 
@@ -182,9 +181,13 @@ tracks are supported: mono in is duplicated, mono out averaged.
 ## LFOs
 
 Two tempo-synced LFOs (sine / tri / saw / square / S&H random, 1/16 to
-4 bars, ppq-locked to the DAW bar). Targets: filter freq, drive, chaos, mod
-freq, retrigger pitch, gate duty — and LFO 2 can instead drive LFO 1's rate
-or depth for cascaded, derivative modulation. The modulation scope draws
+4 bars, ppq-locked to the DAW bar). Every knob with a range
+on a one-version effect is a target, as are the master section's and every
+effect's output knobs; `lfoTargets()` lists them and the menu groups them by
+effect. At full depth an LFO moves a knob by up to half its travel either way,
+and a note length between half and double, without steps (a few frequency and
+level targets have ranges of their own, in `LfoEngine.h`). LFO 2 can instead
+drive LFO 1's rate or depth for cascaded, derivative modulation. The modulation scope draws
 both LFOs over the bar from the real coupled math, so when LFO 2 warps
 LFO 1's rate you watch the trace warp exactly as it sounds. The Modulator's
 SYNC selector locks its ring-mod frequency to divisions from 1/16 to a bar.
