@@ -151,7 +151,7 @@ set(OPENGLITCH_PRODUCT_NAME "GlitchGye")
 
 juce_add_plugin(OpenGlitch
     PRODUCT_NAME "${OPENGLITCH_PRODUCT_NAME}"
-    COMPANY_NAME "OpenGlitch Project"
+    COMPANY_NAME "Gyes Productions"
     BUNDLE_ID com.openglitch.glitchgye
     PLUGIN_MANUFACTURER_CODE OpGl
     PLUGIN_CODE Ggye
