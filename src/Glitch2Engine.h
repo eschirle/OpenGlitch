@@ -15,14 +15,15 @@
 // effect is playing it passes the input through untouched; a trigger fades
 // from there into the effect over 1 ms, and back again at the end. Like the
 // original, every effect starts from a clean state at its trigger: it only
-// knows the audio since the region began (so a region shorter than, say, the
-// delay time plays no echo). The Retrigger, Shuffler and Reverser, which differ
+// knows the audio since the region began. The Delay's echoes are the one thing
+// that outlasts its region (see Echoes). The Retrigger, Shuffler and Reverser, which differ
 // from the original, also use what played before the region.
 namespace glitch2
 {
 constexpr double pi = 3.14159265358979323846;
 constexpr double tapeSeconds = 15.0; // recording length: the longest TapeStop / Stretcher region
 constexpr double retrigLookback = 4.6; // seconds: the longest repeat, 1/4D, at 20 BPM
+constexpr double echoSeconds = 60.0 / 32.0 * 1.5; // the longest echo, 1/4D at 32 BPM
 constexpr double historySeconds = 30.1; // twice the longest Reverser region
 
 // --- note lengths -----------------------------------------------------------
@@ -99,7 +100,7 @@ struct Settings
     // 7 Gater
     double gateStep = 0.25, gateSmooth = 0.05, gateDuty = 0.5; // step: open, then closed
     // 8 Delay
-    double delayTime = 0.25, delaySlew = 0.5, delayFeedback = 0.5, delaySend = 0.5, delayReturn = 1.0, delaySpread = 0.0;
+    double delayTime = 0.25, delayFeedback = 0.5; // feedback also sets the first echo's level
     // 9 Stretcher
     double strSpeed = 0.25, strGrain = 25.0, strSmooth = 0.5, strJitter = 0.0, strGm = 0.0; // grain, gm in ms
     double strAttack = 2.5, strRelease = 25.0;
@@ -244,6 +245,58 @@ struct History
     }
 };
 
+// Filter, pan, mix and gain at the end of an effect.
+class OutputStrip
+{
+public:
+    void start (const Settings::Strip& st, double sampleRate) noexcept
+    {
+        sr = sampleRate;
+        smoothing = std::min (1.0, 44100.0 / sr / 64.0);
+        clock = 0;
+        ladder = {};
+        freq.value = st.freq;
+        const auto pan = panGains (st);
+        gainL.value = pan.l;
+        gainR.value = pan.r;
+        mix.value = st.mix;
+    }
+
+    Frame process (Frame wet, Frame dry, const Settings::Strip& st) noexcept
+    {
+        freq.step (st.freq, smoothing);
+        if ((clock++ & 15) == 0 && st.filter > 0)
+        {
+            const double w = std::min (freq.value, sr * 0.49875) * 1.84 / sr;
+            pole = w + 0.8 * w * (1.0 - w);
+            res = filterQ * std::exp (1.258 * (1.0 - w) * (1.0 - w));
+        }
+        if (st.filter > 0)
+        {
+            wet.l = ladder[0].step (wet.l, st.filter, pole, 2.0 * pole - 1.0, res);
+            wet.r = ladder[1].step (wet.r, st.filter, pole, 2.0 * pole - 1.0, res);
+        }
+        const auto pan = panGains (st);
+        const double m = mix.step (st.mix, smoothing);
+        return { (dry.l + (wet.l - dry.l) * m) * gainL.step (pan.l, smoothing),
+                 (dry.r + (wet.r - dry.r) * m) * gainR.step (pan.r, smoothing) };
+    }
+
+private:
+    static Frame panGains (const Settings::Strip& st) noexcept
+    {
+        const double p = std::clamp (0.5 * (st.pan + 1.0), 0.0, 1.0);
+        const double root2 = 1.4142135623730951;
+        return { std::sqrt (1.0 - p) * root2 * st.gain, std::sqrt (p) * root2 * st.gain };
+    }
+
+    static constexpr double filterQ = 0.2; // Glitch 2's default; not adjustable here
+    double sr = 44100.0, smoothing = 1.0 / 64.0, pole = 0.5, res = 0.0;
+    long long clock = 0;
+    std::array<Ladder, 2> ladder {};
+    Smoother freq, gainL, gainR, mix;
+};
+
 // --- one playing effect -----------------------------------------------------
 class Voice
 {
@@ -256,7 +309,6 @@ public:
             b.assign ((size_t) capacity, 0.0f);
         for (auto& b : before)
             b.assign ((size_t) (sr * retrigLookback), 0.0f);
-        delayLimit = (int) (sr * 60.0 / 32.0 * 1.5);     // longest echo, ~2.8 s
         smoothing = std::min (1.0, 44100.0 / sr / 64.0);
     }
 
@@ -269,14 +321,7 @@ public:
         written = 0;
         clock = 0;
         follower = {};
-        for (auto& f : ladder)
-            f = {};
-        const auto& st = s.strip[(size_t) effect];
-        freq.value = st.freq;
-        const auto pan = panGains (st);
-        gainL.value = pan.l;
-        gainR.value = pan.r;
-        mix.value = st.mix;
+        strip.start (s.strip[(size_t) effect], sr);
 
         phase = pi / 2.0;
         tapePos = 0.0;
@@ -300,12 +345,10 @@ public:
         head = tail = 0;
         headDir = tailDir = 1;
         sliceFade = sliceFadeLength = 0;
-        k1.value = effect == 2 ? s.modFreq : effect == 6 ? s.lofiFreq : s.delayFeedback;
-        k2.value = effect == 2 ? s.modDepth : s.delaySend;
-        k3.value = effect == 2 ? s.modOsc : s.delayReturn;
+        k1.value = effect == 2 ? s.modFreq : s.lofiFreq;
+        k2.value = s.modDepth;
+        k3.value = s.modOsc;
         configure (s, beatSamples);
-        delayNow[0] = delayTarget[0];
-        delayNow[1] = delayTarget[1];
     }
 
     // Hands over the input from just before the trigger, out of a ring whose
@@ -332,14 +375,6 @@ public:
             follower.set (sr, s.lofiAttack, s.lofiRelease);
         else if (effect == 9)
             follower.set (sr, s.strAttack, s.strRelease);
-        else if (effect == 8)
-        {
-            const double time = samplesFor (s.delayTime);
-            const double longer = time * (1.0 + 0.5 * std::abs (s.delaySpread));
-            delayTarget[0] = std::clamp (s.delaySpread < 0.0 ? longer : time, sr * 0.001, delayLimit - 4.0);
-            delayTarget[1] = std::clamp (s.delaySpread > 0.0 ? longer : time, sr * 0.001, delayLimit - 4.0);
-            delayCoeff = std::clamp (s.delaySlew * s.delaySlew * 0.002 * 44100.0 / sr, 0.00001, 0.002);
-        }
     }
 
     Frame process (Frame in, const History& history, const Settings& s, const SCurve& curve, Random& rng) noexcept
@@ -354,24 +389,17 @@ public:
             case 5: wet = reverser (history, s, curve); break;
             case 6: wet = lofi (in, s); break;
             case 7: wet = gater (in, s, curve); break;
-            case 8: wet = delay (in, s); break;
+            case 8: break; // the input plays on, and Echoes adds the rest
             case 9: wet = stretcher (in, s, curve, rng); break;
             default: return in;
         }
-        const auto out = outputStrip (wet, in, s.strip[(size_t) effect]);
+        const auto out = strip.process (wet, in, s.strip[(size_t) effect]);
         ++clock;
         return out;
     }
 
 private:
     double samplesFor (double beats) const noexcept { return std::max (1.0, beats < 0.0 ? -beats * span : beats * beat); }
-
-    static Frame panGains (const Settings::Strip& st) noexcept
-    {
-        const double p = std::clamp (0.5 * (st.pan + 1.0), 0.0, 1.0);
-        const double root2 = 1.4142135623730951;
-        return { std::sqrt (1.0 - p) * root2 * st.gain, std::sqrt (p) * root2 * st.gain };
-    }
 
     void record (Frame in) noexcept
     {
@@ -640,29 +668,6 @@ private:
         return { in.l * g, in.r * g };
     }
 
-    Frame delay (Frame in, const Settings& s) noexcept
-    {
-        const double feedback = k1.step (s.delayFeedback, smoothing), send = k2.step (s.delaySend, smoothing),
-                     back = k3.step (s.delayReturn, smoothing);
-        const double dry[2] = { in.l, in.r };
-        double out[2];
-        const int size = delayLimit;
-        for (int ch = 0; ch < 2; ++ch)
-        {
-            delayNow[ch] += (delayTarget[ch] - delayNow[ch]) * delayCoeff;
-            const double pos = (double) clock - delayNow[ch];
-            const auto i = (long long) std::floor (pos);
-            auto tap = [&] (long long k) // nothing before the region started
-            {
-                return k < 0 || k >= clock ? 0.0 : (double) buffer[(size_t) ch][(size_t) (k % size)];
-            };
-            const double y = catmullRom (tap (i - 1), tap (i), tap (i + 1), tap (i + 2), pos - (double) i);
-            buffer[(size_t) ch][(size_t) (clock % size)] = (float) (send * dry[ch] + feedback * y);
-            out[ch] = dry[ch] + back * y;
-        }
-        return { out[0], out[1] };
-    }
-
     // Grains play at normal speed (so pitch holds) while the point they start
     // from creeps through the recording. Each channel has its own grain clock.
     Frame stretcher (Frame in, const Settings& s, const SCurve& curve, Random& rng) noexcept
@@ -698,28 +703,8 @@ private:
         return { out[0], out[1] };
     }
 
-    Frame outputStrip (Frame wet, Frame dry, const Settings::Strip& st) noexcept
-    {
-        freq.step (st.freq, smoothing);
-        if ((clock & 15) == 0 && st.filter > 0)
-        {
-            const double w = std::min (freq.value, sr * 0.49875) * 1.84 / sr;
-            pole = w + 0.8 * w * (1.0 - w);
-            res = filterQ * std::exp (1.258 * (1.0 - w) * (1.0 - w));
-        }
-        if (st.filter > 0)
-        {
-            wet.l = ladder[0].step (wet.l, st.filter, pole, 2.0 * pole - 1.0, res);
-            wet.r = ladder[1].step (wet.r, st.filter, pole, 2.0 * pole - 1.0, res);
-        }
-        const auto pan = panGains (st);
-        const double m = mix.step (st.mix, smoothing);
-        return { (dry.l + (wet.l - dry.l) * m) * gainL.step (pan.l, smoothing),
-                 (dry.r + (wet.r - dry.r) * m) * gainR.step (pan.r, smoothing) };
-    }
-
     double sr = 44100.0, span = 1.0, beat = 22050.0, smoothing = 1.0 / 64.0;
-    int effect = 0, capacity = 0, delayLimit = 1;
+    int effect = 0, capacity = 0;
     std::array<std::vector<float>, 2> buffer, before; // since the trigger, and just before it
     int written = 0, numBefore = 0;
     long long clock = 0; // samples since the trigger
@@ -735,15 +720,106 @@ private:
     int turnAt = 0;                                         // reverser, which shares the shuffler's playheads
     double holdPhase = 0.0; Frame held;                     // lofi
     double gatePhase = 0.0; bool gateOpen = true; int gatePos = 0, gateFade = 0; // gater
-    double delayTarget[2] = {}, delayNow[2] = {}, delayCoeff = 0.001;
     struct Grain { int clock = 0, length = 1, fade = 1, start = 0, tail = 0; };
     std::array<Grain, 2> grains {};
     double stretchPos = 0.0;                                // stretcher
 
-    std::array<Ladder, 2> ladder {};
-    static constexpr double filterQ = 0.2; // Glitch 2's default; not adjustable here
-    Smoother freq, gainL, gainR, mix;
-    double pole = 0.5, res = 0.0;
+    OutputStrip strip;
+};
+
+// --- the Delay's echoes -----------------------------------------------------
+// One line for every Delay region. It outlives the regions: when one ends, the
+// line takes in nothing more and stops repeating, so what it holds is heard
+// once more, over whatever plays next, and then it is empty. However high the
+// feedback, the echoes are gone one delay time after the region.
+class Echoes
+{
+public:
+    void prepare (double sampleRate)
+    {
+        sr = sampleRate;
+        for (auto& l : line)
+            l.assign ((size_t) (sr * echoSeconds) + 8, 0.0f);
+        smoothing = std::min (1.0, 44100.0 / sr / 64.0);
+        damping = 1.0 - std::exp (-2.0 * pi * 8100.0 / sr);
+        glide = 0.0005 * 44100.0 / sr;
+        fadeStep = 1.0 / std::max (1.0, sr * 0.001);
+        ringing = playing = false;
+    }
+
+    void start (const Settings& s, double beatSamples) noexcept
+    {
+        playing = true;
+        configure (s, beatSamples);
+        if (! ringing)
+        {
+            ringing = true;
+            clock = 0;
+            delay = target;
+            feedback.value = s.delayFeedback;
+            feed = repeat = 0.0;
+            damped = {};
+            strip.start (settings, sr);
+        }
+        from = clock; // earlier echoes ring out, but don't repeat again
+    }
+    void stop() noexcept { playing = false; }
+    void clear() noexcept { ringing = playing = false; }
+    bool active() const noexcept { return ringing; }
+
+    // Per block. The tail keeps the output settings its region ended on.
+    void configure (const Settings& s, double beatSamples) noexcept
+    {
+        target = std::clamp (s.delayTime * beatSamples, sr * 0.001, sr * echoSeconds);
+        if (playing)
+            settings = s.strip[8];
+    }
+
+    Frame process (Frame in, const Settings& s) noexcept
+    {
+        delay += (target - delay) * glide; // like tape: a new time bends the pitch
+        const double pos = (double) clock - delay;
+        const auto i = (long long) std::floor (pos);
+
+        // What goes in, and what repeats, open and close over 1 ms.
+        feed = towards (feed, playing);
+        repeat = towards (repeat, playing && pos >= (double) from);
+        if (playing || feed > 0.0)
+            last = clock;
+
+        const double level = feedback.step (s.delayFeedback, smoothing);
+        const Frame echo { level * tap (0, i, pos - (double) i), level * tap (1, i, pos - (double) i) };
+        damped.l += (echo.l * repeat - damped.l) * damping; // each repeat is darker
+        damped.r += (echo.r * repeat - damped.r) * damping;
+        const auto at = (size_t) (clock % (long long) line[0].size());
+        line[0][at] = (float) (in.l * feed + damped.l);
+        line[1][at] = (float) (in.r * feed + damped.r);
+        ++clock;
+        if (pos > (double) last + 1.0 / fadeStep) // everything has been heard
+            ringing = false;
+        return strip.process (echo, {}, settings);
+    }
+
+private:
+    double towards (double gain, bool open) const noexcept { return std::clamp (gain + (open ? fadeStep : -fadeStep), 0.0, 1.0); }
+    double tap (size_t ch, long long i, double fraction) const noexcept
+    {
+        auto at = [&] (long long k) // nothing before the first region started
+        {
+            return k < 0 || k >= clock ? 0.0 : (double) line[ch][(size_t) (k % (long long) line[ch].size())];
+        };
+        return catmullRom (at (i - 1), at (i), at (i + 1), at (i + 2), fraction);
+    }
+
+    double sr = 44100.0, smoothing = 1.0 / 64.0, damping = 0.65, glide = 0.0005, fadeStep = 0.02;
+    std::array<std::vector<float>, 2> line;
+    bool ringing = false, playing = false;
+    long long clock = 0, from = 0, last = 0; // samples since the line was last empty
+    double delay = 0.0, target = 0.0, feed = 0.0, repeat = 0.0;
+    Smoother feedback;
+    Frame damped;
+    OutputStrip strip;
+    Settings::Strip settings;
 };
 
 // --- the engine -------------------------------------------------------------
@@ -755,6 +831,7 @@ public:
         sr = sampleRate > 0.0 ? sampleRate : 44100.0;
         for (auto& v : voices)
             v.prepare (sr);
+        echoes.prepare (sr);
         history.prepare ((int) (sr * historySeconds));
         fadeLength = std::max (1, (int) (sr * 0.001));
         now = 0;
@@ -768,13 +845,14 @@ public:
     {
         numEvents = 0;
         effects[0] = effects[1] = 0;
+        echoes.clear();
         fade = fadeLength;
     }
 
     // Playback starts over: what played before it is out of reach.
     void forget() noexcept { history.heard = 0; }
 
-    // Drops anything scheduled and fades back to the input now.
+    // Drops anything scheduled and fades back to the input now. Echoes ring out.
     void stop() noexcept
     {
         numEvents = 0;
@@ -808,6 +886,7 @@ public:
         for (size_t v = 0; v < 2; ++v)
             if (effects[v] > 0)
                 voices[v].configure (settings, beat);
+        echoes.configure (settings, beat);
 
         for (int i = 0; i < numSamples; ++i, ++now)
         {
@@ -819,7 +898,7 @@ public:
             }
             const float l = inL[i], r = inR[i];
             history.push (l, r);
-            if (effects[(size_t) current] == 0 && fade >= fadeLength) // bit-exact while idle
+            if (effects[(size_t) current] == 0 && fade >= fadeLength && ! echoes.active()) // bit-exact while idle
             {
                 outL[i] = l;
                 outR[i] = r;
@@ -832,6 +911,11 @@ public:
                 const Frame old = run (1 - current, in);
                 const double g = curve ((double) fade++ / fadeLength);
                 out = { old.l + (out.l - old.l) * g, old.r + (out.r - old.r) * g };
+            }
+            if (echoes.active())
+            {
+                const Frame echo = echoes.process (in, settings);
+                out = { out.l + echo.l, out.r + echo.r };
             }
             outL[i] = (float) out.l;
             outR[i] = (float) out.r;
@@ -854,6 +938,10 @@ private:
     // The old voice (or the input) fades out over 1 ms as the new one comes in.
     void fire (const Event& e) noexcept
     {
+        if (e.effect == 8)
+            echoes.start (settings, beat);
+        else
+            echoes.stop();
         if (e.effect == 0 && effects[(size_t) current] == 0)
             return;
         current = 1 - current;
@@ -872,6 +960,7 @@ private:
     Random rng;
     Settings settings;
     std::array<Voice, 2> voices;
+    Echoes echoes;
     History history;
     std::array<int, 2> effects {};
     int current = 0, fade = 0, fadeLength = 44;

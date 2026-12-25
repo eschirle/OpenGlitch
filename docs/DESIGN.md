@@ -13,7 +13,7 @@ at CMake configure time, built as a static library, and wrapped in JUCE 8
 on the next build.
 
 - `pd/glitch_clock.pd` — the 16-step sequencer
-- `pd/fx_*.pd` — the Pd effects (all but the first seven) plus dry
+- `pd/fx_*.pd` — the one Pd effect left (the Stretcher) plus dry
 - `pd/glitch_post.pd` — the per-effect output stage
 - `pd/glitch_master.pd` — master drive / filter / mix
 - `src/` — JUCE processor and editor
@@ -69,7 +69,7 @@ crossfades (De-Click, 1–30 ms). Effect indices:
 | 5 | Reverser | plays what came before the region backwards (C++ only) | `g2_rev_length`, `g2_rev_bounce` |
 | 6 | Crusher | lower sample rate and bit depth (C++ only) | `g2_lofi_freq`, `_bits`, `_type`; behind MORE: `_fm`, `_attack`, `_release` |
 | 7 | Gater | rhythmic chopper (C++ only) | `g2_gate_step`, `_smooth`, `_duty` |
-| 8 | Delay | tempo-synced damped echo, tails ring past the step | `fx_delay_div`, `fx_delay_feedback` |
+| 8 | Delay | tempo-synced damped echo that rings once more after the region (C++ only) | `g2_delay_time`, `g2_delay_feedback` |
 | 9 | Stretcher | tape-style half-speed drag | `fx_stretch_speed` |
 
 Step parameters carry an 11th choice ("Tie") for **spans**: tied steps don't
@@ -115,8 +115,8 @@ there; `<` `>` rotate the grid within its length. Four factory templates
 
 ## Two versions of each effect
 
-All effects but the Delay and Stretcher have one version, in C++; the patch
-plays effects 1 to 7 dry. The Modulator is Glitch 2's plus OpenGlitch's tempo sync.
+All effects but the Stretcher have one version, in C++; the patch
+plays effects 1 to 8 dry. The Modulator is Glitch 2's plus OpenGlitch's tempo sync.
 The Retrigger is Glitch 2's plus OpenGlitch's pitch: pitched up, a repeat
 needs more audio than has gone by, so it starts before the region and ends
 where an unpitched one would. Its two lengths start linked, which gives
@@ -131,8 +131,12 @@ half, over and over the same audio, but from before the region, not inside it.
 The Crusher is Glitch 2's, with bit depths up to 16.
 The Gater has Glitch 2's soft edges and note lengths with OpenGlitch's duty, in
 place of a drawn pattern of levels. A step is one chop, on and off.
+The Delay has OpenGlitch's darkening repeats and Glitch 2's note lengths and
+tape-like glide to a new time. FEEDBACK also sets the first echo's level. When
+its region ends, the echoes stop repeating and what is in the line plays out
+once, over whatever comes next, so they are gone one TIME later.
 
-The other two come in two versions, for A/B comparison. The
+The Stretcher comes in two versions, for A/B comparison. The
 GLITCH 2 / OPENGLITCH switch in the knob panel (`fxN_engine`) picks which one
 plays; each has its own knobs, and shift-click switches them all. All start
 on Glitch 2. Switching while the effect plays restarts it in the other
@@ -148,8 +152,7 @@ default resonance and a Bandstop mode, on the same knobs) and its own 1 ms fades
 affect it.
 
 Its other effects start clean at every trigger and know only the audio since
-then: a Delay region shorter than its time changes nothing, and echoes end with the region. TapeStop, Reverser
-and Stretcher regions can be 15 s long; the others have no limit.
+then. TapeStop, Reverser and Stretcher regions can be 15 s long; the others have no limit.
 
 Defaults are Glitch 2's, and the OpenGlitch versions use the nearest match
 their controls allow. The exceptions: Retrigger's glide and decay go by the

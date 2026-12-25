@@ -113,7 +113,7 @@ TEST_CASE ("host_tick: -1 falls back to clean dry", "[dsp][transport]")
 {
     HeavyHarness h;
     h.set ("host_playing", 0.0f);
-    h.setAllSteps (7.0f); // gater everywhere
+    h.setAllSteps (9.0f); // stretcher everywhere
     for (int i = 0; i < 8; ++i)
     {
         h.tick (i % 16);
@@ -231,10 +231,10 @@ TEST_CASE ("post stage: per-effect pan, filter and envelope shape the wet path",
         return (float) std::sqrt (s / (double) n);
     };
 
-    // Pan hard left: right channel starves while the gater plays.
+    // Pan hard left: right channel starves while the stretcher plays.
     {
         HeavyHarness h;
-        h.setAllSteps (7.0f);
+        h.setAllSteps (9.0f);
         h.set ("glitch_post_pan", -1.0f);
         h.set ("host_playing", 1.0f);
         h.run (0.5);
@@ -242,10 +242,10 @@ TEST_CASE ("post stage: per-effect pan, filter and envelope shape the wet path",
         REQUIRE (channelRms (out, 0) > channelRms (out, 1) * 3.0f);
     }
 
-    // Post lowpass at 300Hz dims the square-ish gater output.
+    // Post lowpass at 300Hz dims the output.
     {
         HeavyHarness open_, lp;
-        for (auto* h : { &open_, &lp }) { h->setAllSteps (7.0f); }
+        for (auto* h : { &open_, &lp }) { h->setAllSteps (9.0f); }
         lp.set ("glitch_post_mode", 1.0f);
         lp.set ("glitch_post_freq", 300.0f);
         open_.set ("host_playing", 1.0f);
@@ -297,9 +297,9 @@ TEST_CASE ("master: drive mix, resonance and filter mix are live", "[dsp][master
     REQUIRE (rms (hpBypassed) > rms (clean) * 0.8f);
 }
 
-TEST_CASE ("effects 1 to 7: the patch plays them dry, as JUCE plays the effects", "[dsp][fx]")
+TEST_CASE ("effects 1 to 8: the patch plays them dry, as JUCE plays the effects", "[dsp][fx]")
 {
-    for (float effect : { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f })
+    for (float effect : { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f })
     {
         HeavyHarness dry, wet;
         dry.setAllSteps (0.0f);
@@ -318,7 +318,7 @@ TEST_CASE ("smoothing: block-rate parameter jumps stay bounded", "[dsp][fx]")
         float fx, lo, hi, factor;
     };
     const Site sites[] = {
-        { "fx_delay_feedback", 8.0f, 0.0f, 0.95f, 1.5f },
+        { "fx_stretch_speed", 9.0f, 0.1f, 1.0f, 1.5f },
     };
 
     for (const auto& s : sites)
@@ -377,45 +377,6 @@ TEST_CASE ("seed: fixed seed reproduces chaos", "[dsp][seq]")
     REQUIRE (allFinite (a));
     REQUIRE (maxDiff (a, b) < 1e-6f);
     REQUIRE (maxDiff (a, c) > 0.01f);
-}
-
-TEST_CASE ("delay: echoes ring past the step and decay", "[dsp][fx]")
-{
-    // Manual ticks so the single delay step deterministically fires with the
-    // new pattern (the standalone metro would read the bar before it lands).
-    HeavyHarness h;
-    h.set ("host_playing", 0.0f);
-    h.setAllSteps (0.0f);
-    h.set ("step_1", 8.0f);
-    h.set ("fx_delay_feedback", 0.7f);
-    h.run (0.1);
-
-    std::vector<float> out, in;
-    for (int s = 0; s < 16; ++s)
-    {
-        h.set ("glitch_spansteps", 1.0f);
-        h.tick (s);
-        std::vector<float> i;
-        auto o = h.run (0.125, &i);
-        out.insert (out.end(), o.begin(), o.end());
-        in.insert (in.end(), i.begin(), i.end());
-    }
-    REQUIRE (allFinite (out));
-
-    auto windowDiff = [&] (double t0, double t1)
-    {
-        float m = 0;
-        for (size_t i = (size_t) (t0 * SR) * 2; i < (size_t) (t1 * SR) * 2 && i < out.size(); ++i)
-            m = std::max (m, std::fabs (out[i] - in[i]));
-        return m;
-    };
-
-    // The delay step ends at ~120ms; the following steps are dry, so any
-    // difference from the input there is the echo tail ringing out.
-    const float earlyTail = windowDiff (0.15, 0.40);
-    const float lateTail = windowDiff (1.40, 1.85);
-    REQUIRE (earlyTail > 0.02f);
-    REQUIRE (lateTail < 0.5f * earlyTail); // and it decays instead of piling up
 }
 
 TEST_CASE ("gates: equal-power crossfade between correlated steps", "[dsp][fx]")

@@ -139,11 +139,7 @@ static std::unique_ptr<juce::AudioProcessorParameterGroup> createGlitch2Group (c
     percent ("g2_gate_duty", "Gate Duty", 0.5f, 0.05f, 0.95f); // the open share of a step
 
     note ("g2_delay_time", "Delay Time", glitch2::stepNotes(), "1/16");
-    percent ("g2_delay_slew", "Delay Slew", 0.5f);
-    percent ("g2_delay_feedback", "Delay Feedback", 0.5f);
-    percent ("g2_delay_send", "Delay Send", 0.5f);
-    percent ("g2_delay_return", "Delay Return", 1.0f);
-    percent ("g2_delay_spread", "Delay Spread", 0.0f, -1.0f);
+    percent ("g2_delay_feedback", "Delay Feedback", 0.5f, 0.0f, 0.95f);
 
     percent ("g2_str_speed", "Stretch Speed", 0.25f);
     number ("g2_str_grain", "Stretch Grain", 1.0f, 100.0f, 25.0f, 0.0f, "ms", 1);
@@ -162,7 +158,7 @@ const char* const OpenGlitchAudioProcessor::g2Ids[numG2Params] = {
     "g2_rev_length", "g2_rev_bounce",
     "g2_lofi_freq", "g2_lofi_bits", "g2_lofi_type", "g2_lofi_fm", "g2_lofi_attack", "g2_lofi_release",
     "g2_gate_step", "g2_gate_smooth", "g2_gate_duty",
-    "g2_delay_time", "g2_delay_slew", "g2_delay_feedback", "g2_delay_send", "g2_delay_return", "g2_delay_spread",
+    "g2_delay_time", "g2_delay_feedback",
     "g2_str_speed", "g2_str_grain", "g2_str_smooth", "g2_str_jitter", "g2_str_gm", "g2_str_attack", "g2_str_release"
 };
 
@@ -240,10 +236,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::cr
     // Defaults match the Glitch 2 versions where the controls allow, so
     // switching between the two starts from a similar sound.
     auto effects = std::make_unique<juce::AudioProcessorParameterGroup> ("effects", "Effects", "|");
-    effects->addChild (makeFloat ("fx_delay_div", "Delay Time", 0.25f, 4.0f, 1.0f, 1.0f, "x step"));
-    effects->addChild (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("fx_delay_feedback", 1), "Delay Feedback",
-        juce::NormalisableRange<float> (0.0f, 0.95f), 0.5f, percentAttributes()));
     effects->addChild (makeFloat ("fx_stretch_speed", "Stretch Speed", 0.1f, 1.0f, 0.25f, 0.0f, "x"));
     layout.add (std::move (effects));
     layout.add (createGlitch2Group (effectNames));
@@ -337,7 +329,7 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
 
     static const char* const linkedIds[] = {
         "seq_chaos", "seq_length", "seq_swing", "seq_declick", "seq_stepenv", "seq_seed",
-        "fx_delay_div", "fx_delay_feedback", "fx_stretch_speed",
+        "fx_stretch_speed",
         "master_drive", "master_drive_mix", "master_lowpass", "master_filter_type",
         "master_reso", "master_filter_mix", "master_mix", "bypass"
     };
@@ -353,7 +345,7 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
     static const std::pair<const char*, int> modTargets[] = {
         { "master_lowpass", lfo::filterFreq }, { "master_drive", lfo::drive },
         { "seq_chaos", lfo::chaos },
-        { "fx_delay_feedback", lfo::delayFeedback }, { "fx_stretch_speed", lfo::stretchSpeed },
+        { "fx_stretch_speed", lfo::stretchSpeed },
     };
     for (auto& link : paramLinks)
         for (const auto& [id, target] : modTargets)
@@ -523,7 +515,7 @@ void OpenGlitchAudioProcessor::randomizeFxKnobs()
     auto rng = makeSeededRng (seedRaw, dicePressCount);
 
     juce::StringArray ids { "fx_mod_sync",
-                            "fx_delay_div", "fx_delay_feedback", "fx_stretch_speed" };
+                            "fx_stretch_speed" };
     static const char* const postIds[] = { "post_mode", "post_freq", "pan", "mix", "gain" };
     for (int n = 1; n <= 9; ++n)
         for (auto* s : postIds)
@@ -546,8 +538,6 @@ void OpenGlitchAudioProcessor::randomizeFxKnobs()
             v = 0.4f + v * 0.35f; // 0.8x..1.5x — never silence a step
         else if (id.endsWith ("_mix"))
             v = 0.5f + v * 0.5f;
-        else if (id == "g2_delay_feedback")
-            v *= 0.9f; // no endless echoes
         p->setValueNotifyingHost (v);
     }
     if (linked)
@@ -1212,11 +1202,7 @@ void OpenGlitchAudioProcessor::updateG2Settings()
     s.gateSmooth = value (gateSmooth);
     s.gateDuty = modulated (gateDuty, lfo::gateDuty, 0.05, 0.95);
     s.delayTime = beats (delayTime, glitch2::stepNotes());
-    s.delaySlew = value (delaySlew);
-    s.delayFeedback = modulated (delayFeedback, lfo::delayFeedback, 0.0, 1.0);
-    s.delaySend = value (delaySend);
-    s.delayReturn = value (delayReturn);
-    s.delaySpread = value (delaySpread);
+    s.delayFeedback = modulated (delayFeedback, lfo::delayFeedback, 0.0, 0.95);
     s.strSpeed = modulated (strSpeed, lfo::stretchSpeed, 0.0, 1.0);
     s.strGrain = value (strGrain);
     s.strSmooth = value (strSmooth);
@@ -1885,7 +1871,7 @@ const juce::String OpenGlitchAudioProcessor::getName() const  { return "GlitchGy
 bool OpenGlitchAudioProcessor::acceptsMidi() const            { return true; }
 bool OpenGlitchAudioProcessor::producesMidi() const           { return false; }
 bool OpenGlitchAudioProcessor::isMidiEffect() const           { return false; }
-double OpenGlitchAudioProcessor::getTailLengthSeconds() const { return 0.0; }
+double OpenGlitchAudioProcessor::getTailLengthSeconds() const { return glitch2::echoSeconds; } // the Delay rings out
 
 int OpenGlitchAudioProcessor::getNumPrograms()                            { return 1; }
 int OpenGlitchAudioProcessor::getCurrentProgram()                         { return 0; }

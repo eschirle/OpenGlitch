@@ -2,6 +2,7 @@
 // that encodes time, so an output sample says which moment is being played.
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <set>
@@ -271,16 +272,85 @@ TEST_CASE ("glitch2: gater opens for DUTY of every step, with soft edges", "[gli
             }
 }
 
-TEST_CASE ("glitch2: delay echoes at half level, then halves, spread on one side", "[glitch2]")
+TEST_CASE ("glitch2: delay echoes at FEEDBACK's level, and each repeat is as much quieter", "[glitch2]")
 {
     Rig rig;
-    rig.settings.delaySpread = 0.5;
     rig.engine->trigger (8, 16 * sixteenth, 0);
-    const auto out = rig.run (24000, [] (int i) { return i == 100 ? 0.8f : 0.0f; });
-    REQUIRE (std::abs (out[0][100] - 0.8f) < 0.001f);
-    REQUIRE (std::abs (out[0][6100] - 0.4f) < 0.01f);
-    REQUIRE (std::abs (out[0][12100] - 0.2f) < 0.01f);
-    REQUIRE (std::abs (out[1][7600] - 0.4f) < 0.01f); // 1.25x as long
+    const auto out = rig.run (24000, [] (int i) { return i >= 200 && i < 1200 ? tone (i - 200) : 0.0f; })[0];
+    auto peak = [&] (int from) { return *std::max_element (out.begin() + from, out.begin() + from + 1100); };
+    REQUIRE (std::abs (peak (200) - 0.5f) < 0.001f);
+    REQUIRE (std::abs (peak (6200) - 0.25f) < 0.005f);
+    REQUIRE (std::abs (peak (12200) - 0.125f) < 0.005f);
+    REQUIRE (std::abs (peak (18200) - 0.0625f) < 0.005f);
+}
+
+TEST_CASE ("glitch2: delay is heard for one more echo after the region, however high the feedback", "[glitch2]")
+{
+    // Each echo lands a third of a cycle on, so that they never cancel or pile up.
+    auto third = [] (int i) { return 0.5f * (float) std::sin (2.0 * glitch2::pi * (27.0 + 1.0 / 3.0) / sixteenth * i); };
+    for (double feedback : { 0.5, 0.95 })
+        for (int steps : { 1, 2, 8 })
+            for (int next : { 0, 7 }) // back to the input, or into a gater that stays open
+            {
+                INFO ("feedback " << feedback << " steps " << steps << " next " << next);
+                Rig rig;
+                rig.settings.delayFeedback = feedback;
+                rig.settings.gateStep = 8.0;
+                const int end = steps * (int) sixteenth;
+                rig.engine->trigger (8, end, 0);
+                rig.engine->trigger (next, 16 * sixteenth, end);
+                const auto out = rig.run (72000, third)[0];
+                auto echo = [&] (int from, int to)
+                {
+                    float most = 0.0f;
+                    for (int i = from; i < to; ++i)
+                        most = std::max (most, std::abs (out[(size_t) i] - third (i)));
+                    return most;
+                };
+                REQUIRE (echo (end + 5000, end + 5900) > 0.15f);
+                REQUIRE (echo (end + 6000 + 150, 72000) < 1.0e-6f);
+                REQUIRE (largestStep (out, 0, 72000) < 0.045f); // no clicks
+            }
+}
+
+TEST_CASE ("glitch2: a delay region doesn't repeat the echoes of the one before", "[glitch2]")
+{
+    // A hit in the first region only, then a second region right after it.
+    Rig rig;
+    rig.settings.delayFeedback = 0.95;
+    rig.engine->trigger (8, 2 * sixteenth, 0);
+    rig.engine->trigger (8, 14 * sixteenth, 12000);
+    const auto out = rig.run (48000, [] (int i) { return i >= 200 && i < 1200 ? tone (i - 200) : 0.0f; })[0];
+    REQUIRE (*std::max_element (out.begin() + 6200, out.begin() + 7300) > 0.4f);
+    REQUIRE (*std::max_element (out.begin() + 12200, out.begin() + 13300) > 0.4f); // rings on
+    REQUIRE (*std::max_element (out.begin() + 18200, out.end()) < 0.001f);          // and is gone
+}
+
+TEST_CASE ("glitch2: the delay's tail keeps the region's pan and gain", "[glitch2]")
+{
+    Rig rig;
+    rig.settings.strip[8].pan = -1.0;
+    rig.engine->trigger (8, 6000, 0);
+    rig.engine->trigger (0, 0, 6000);
+    const auto out = rig.run (11000, [] (int i) { return i >= 200 && i < 1200 ? tone (i - 200) : 0.0f; });
+    REQUIRE (*std::max_element (out[0].begin() + 6200, out[0].begin() + 7300) > 0.3f);
+    REQUIRE (*std::max_element (out[1].begin() + 6200, out[1].begin() + 7300) < 0.001f);
+}
+
+TEST_CASE ("glitch2: changing the delay time glides", "[glitch2]")
+{
+    Rig rig;
+    rig.engine->trigger (8, 32 * sixteenth, 0);
+    std::vector<float> in (512), l (512), r (512), out;
+    for (int b = 0; b < 180; ++b)
+    {
+        for (int i = 0; i < 512; ++i)
+            in[(size_t) i] = tone (b * 512 + i);
+        rig.settings.delayTime = b >= 60 && b % 40 < 20 ? 0.375 : 0.25;
+        rig.engine->process (in.data(), in.data(), l.data(), r.data(), 512, rig.settings, 120.0);
+        out.insert (out.end(), l.begin(), l.end());
+    }
+    REQUIRE (largestStep (out, 0, (int) out.size()) < 0.08f);
 }
 
 // How many slices back the shuffler plays in the middle of each slice.
@@ -421,7 +491,8 @@ TEST_CASE ("glitch2: back-to-back regions and the end of a region crossfade", "[
         const auto out = rig.run (36000, tone);
         for (int k = 0; k <= 4; ++k) // the joins; an echo may start as abruptly as its recording did
             REQUIRE (largestStep (out[0], std::max (0, k * 7001 - 100), k * 7001 + 100) < 0.06f);
-        for (int i = 4 * 7001 + 60; i < 36000; ++i)
+        // The delay's last echo comes first; then it's the plain input again.
+        for (int i = 4 * 7001 + (effect == 8 ? 6150 : 60); i < 36000; ++i)
             REQUIRE (! (std::abs (out[0][(size_t) i] - tone (i)) > 0.0f));
     }
 }
@@ -467,8 +538,7 @@ TEST_CASE ("glitch2: extreme settings stay finite at every sample rate", "[glitc
                 s.lofiBits = 1.0 + 15.0 * e;
                 s.lofiUnsigned = extreme == 0;
                 s.revBounce = extreme == 0;
-                s.delayFeedback = s.delaySend = s.delaySlew = e;
-                s.delaySpread = e * 2.0 - 1.0;
+                s.delayFeedback = 0.95 * e;
                 s.strSpeed = e;
                 s.strGm = e * 100.0 - 50.0;
                 s.strip[(size_t) effect] = { 1 + extreme * 3, e > 0 ? 20000.0 : 100.0, e, 1.0, 2.0 };

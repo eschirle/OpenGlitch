@@ -1147,6 +1147,24 @@ TEST_CASE ("host: LFO on crush rate audibly animates the crusher", "[host][lfo]"
     REQUIRE (maxDiff (swept, still) > 0.05f);
 }
 
+TEST_CASE ("host: the delay rings once more after its region, and the host knows", "[host][fx]")
+{
+    Harness h;
+    REQUIRE (h.proc.getTailLengthSeconds() > 0.75); // 1/4D at 120 BPM
+    auto cells = std::vector<int> (16, 0);
+    cells[0] = 8;
+    h.proc.setLoopCells (cells);
+    h.setParam ("g2_delay_feedback", 0.95f);
+    h.playhead.playing = true;
+    h.run (0.13); // the 1/16 region
+    std::vector<float> in;
+    const auto tail = h.run (0.1, &in);
+    REQUIRE (maxDiff (tail, in) > 0.1f);
+    h.run (0.05);
+    const auto after = h.run (0.5, &in);
+    REQUIRE (maxDiff (after, in) < 0.001f);
+}
+
 TEST_CASE ("host: LFO on gate rate and gate duty move the gater", "[host][lfo]")
 {
     auto render = [] (lfo::Target target, float depth)
@@ -1507,6 +1525,7 @@ TEST_CASE ("versions: the A/B switch hides for effects with one version", "[host
     REQUIRE (h.proc.apvts.getParameter ("fx5_engine") == nullptr);
     REQUIRE (h.proc.apvts.getParameter ("fx6_engine") == nullptr);
     REQUIRE (h.proc.apvts.getParameter ("fx7_engine") == nullptr);
+    REQUIRE (h.proc.apvts.getParameter ("fx8_engine") == nullptr);
     EffectPanel panel (h.proc.apvts);
     for (int effect : { 1, 2, 3, 4, 5, 6, 7, 8, 1, 9 })
     {
@@ -1771,7 +1790,8 @@ TEST_CASE ("versions: chaos plays both versions, and the choice is saved", "[hos
     Harness other;
     other.proc.setStateInformation (state.getData(), (int) state.getSize());
     REQUIRE_FALSE (other.proc.usesGlitch2 (9));
-    REQUIRE (other.proc.usesGlitch2 (8));
+    REQUIRE (h.proc.apvts.getParameter ("fx9_engine")->getValue() > 0.5f);
+    REQUIRE (Harness().proc.usesGlitch2 (9)); // which isn't the default
     REQUIRE (std::abs (other.proc.apvts.getRawParameterValue ("g2_retrig_decay")->load() - 0.4f) < 0.001f);
 }
 
@@ -1979,7 +1999,7 @@ std::vector<ParityScenario> parityScenarios()
     {
         h.useOpenGlitch();
         for (const auto& [id, value] : std::initializer_list<std::pair<const char*, float>> {
-                 { "fx_delay_div", 0.75f }, { "fx_delay_feedback", 0.55f }, { "fx_stretch_speed", 0.5f } })
+                 { "fx_stretch_speed", 0.5f } })
             h.setParam (id, value);
         for (int n = 1; n <= 9; ++n)
             h.setParam ("fx" + juce::String (n) + "_post_freq", 2000.0f);

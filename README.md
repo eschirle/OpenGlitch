@@ -38,9 +38,9 @@ and wrapped in [JUCE 8](https://github.com/juce-framework/JUCE).
   (1, 2 or 4 bars) and can follow the playhead
 - Loop patterns up to 64 16ths, with regions that can cross bar lines and
   wrap around the loop end
-- Two versions of most effects, switchable for A/B comparison: OpenGlitch's
-  own, and one that follows how Glitch 2 does it, with its own controls.
-  The first seven, tape stop to gater, have settled on one version each
+- Two versions of the Stretcher, switchable for A/B comparison: OpenGlitch's
+  own, and one that follows how Glitch 2 does it, with its own controls. The
+  other eight effects have settled on one version each
 - Snap to 1/4, 1/8, 1/8 triplets, 1/16, 1/16 triplets or 1/32 (counted from
   each bar line), or off for free placement; regions
   move with swing, and a length readout shows notes and milliseconds while

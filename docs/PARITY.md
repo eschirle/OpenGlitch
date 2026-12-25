@@ -50,8 +50,8 @@ not in 1.0.
 | 6 Crusher | Smooth | — | Deferred |
 | 7 Gater | Speed / Length | `g2_gate_step` / `g2_gate_duty`, `g2_gate_smooth` | Implemented |
 | 7 Gater | Volume | `fx7_gain` (per-effect output gain) | Adapted |
-| 8 Delay | Size | `fx_delay_div` (tempo divisions of a step) | Adapted |
-| 8 Delay | Feedback | `fx_delay_feedback`; tails ring past the step like the original | Implemented |
+| 8 Delay | Size | `g2_delay_time` (note lengths) | Adapted |
+| 8 Delay | Feedback | `g2_delay_feedback`; one more echo rings past the region | Adapted |
 | 8 Delay | Dry Vol / Wet Vol | `fx8_mix` / `fx8_gain` | Adapted |
 | 8 Delay | Separation | — | Deferred |
 | 9 Stretcher | Divisor / Amount / X-Fade | `fx_stretch_speed` | Adapted — single speed control |

@@ -63,7 +63,7 @@ static const char* effectBlurb (int effectIndex)
         case 5: return "Plays the audio from just before the region backwards.";
         case 6: return "Lo-fi sampler: lowers the sample rate and the bit depth.";
         case 7: return "Chops the sound on and off in time with the beat.";
-        case 8: return "Tempo-synced echo with damped feedback. Time is measured in steps.";
+        case 8: return "Echoes in time with the beat. They ring out once more when the region ends.";
         case 9: return "Drags the step at reduced speed, tape-style. Half speed is an octave down.";
         default: return "Untouched audio. Drop an effect onto the timeline to glitch this spot.";
     }
@@ -73,7 +73,6 @@ static const char* glitch2Blurb (int effectIndex)
 {
     switch (effectIndex)
     {
-        case 8: return "Echoes with a gliding time. They stop with the region, so it needs one longer than TIME.";
         case 9: return "Slows time with short grains and keeps the pitch.";
         default: return effectBlurb (effectIndex); // only one version
     }
@@ -2162,10 +2161,6 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     blurb.setColour (juce::Label::textColourId, textDim);
     addAndMakeVisible (blurb);
 
-    knobsForEffect[8] = { addKnob (state, "fx_delay_div", "TIME",
-                                   "Echo time in step lengths."),
-                          addKnob (state, "fx_delay_feedback", "FEEDBACK",
-                                   "Echo regeneration (damped).") };
     knobsForEffect[9] = { addKnob (state, "fx_stretch_speed", "SPEED",
                                    "Playback speed. Half speed is an octave down.") };
 
@@ -2244,12 +2239,8 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     knobsForGlitch2[7] = { knob ("g2_gate_step", "STEP", "Length of one chop: on, then off."),
                            knob ("g2_gate_smooth", "SMOOTH", "Softens the edges, from a tight chop to a pulsing swell."),
                            knob ("g2_gate_duty", "DUTY", "How much of each step is on. Low is a short stab, high a small gap.") };
-    knobsForGlitch2[8] = { knob ("g2_delay_time", "TIME", "Echo time."),
-                           knob ("g2_delay_slew", "SLEW", "How quickly the echo time follows a change; low values bend the pitch for longer."),
-                           knob ("g2_delay_feedback", "FEEDBACK", "How much of each echo repeats."),
-                           knob ("g2_delay_send", "SEND", "Level into the delay."),
-                           knob ("g2_delay_return", "RETURN", "Level of the echoes."),
-                           knob ("g2_delay_spread", "SPREAD", "Lengthens the echo time of one channel by up to half.") };
+    knobsForGlitch2[8] = { knob ("g2_delay_time", "TIME", "Time between echoes."),
+                           knob ("g2_delay_feedback", "FEEDBACK", "How loud the first echo is, and how much of each one repeats.") };
     knobsForGlitch2[9] = { knob ("g2_str_speed", "SPEED", "How fast time passes. 100% is normal speed; pitch doesn't change."),
                            knob ("g2_str_grain", "GRAIN", "Length of the grains."),
                            knob ("g2_str_smooth", "SMOOTH", "How much of each grain is spent crossfading."),

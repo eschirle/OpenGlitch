@@ -208,12 +208,8 @@ int main (int argc, char** argv)
 
     const Scene scenes[] = {
         { "demo", [] { return renderFree ({}, 4.0); } },
-        { "fx8_delay", solo (8.0f) },
         { "fx9_stretcher", solo (9.0f) },
         // Scenes exercising the 1.0 parity fixes:
-        { "delay_ringout", [] { return renderTicked ([] (HeavyHarness& h)
-              { h.setAllSteps (0.0f); h.set ("step_1", 8.0f); h.set ("fx_delay_feedback", 0.7f); },
-              { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }, 2); } },
         { "stretcher_span", [&stretchSpans] { return renderTicked (stretchSpans,
               { 4, 1, 1, 1, 1, 1, 1, 1, 4, 1, 1, 1, 1, 1, 1, 1 }, 2); } },
     };

@@ -69,11 +69,11 @@ public:
     float getOutputPeak (int index) const noexcept { return outputPeaks[(size_t) index & 255]; }
     int getOutputPeakIndex() const noexcept { return outputPeakIndex.load (std::memory_order_relaxed); }
 
-    // Effects from Delay (8) on come in two versions for A/B comparison,
+    // Only the Stretcher (9) comes in two versions for A/B comparison,
     // picked by their "fxN_engine" parameter: the Pd one, or the Glitch 2 one
     // (the default; see Glitch2Engine.h). Switching while the effect plays
-    // restarts it. The first seven only have the C++ version.
-    static constexpr int firstWithTwoVersions = 8;
+    // restarts it. The first eight only have the C++ version.
+    static constexpr int firstWithTwoVersions = 9;
     bool usesGlitch2 (int effect) const noexcept
     {
         if (effect < firstWithTwoVersions)
@@ -287,7 +287,7 @@ private:
                    retrigStart, retrigEnd, retrigGlide, retrigDecay, retrigPitch, retrigLink,
                    shufSize, shufRange, shufReverse,
                    revLength, revBounce, lofiFreq, lofiBits, lofiType, lofiFm, lofiAttack, lofiRelease,
-                   gateStep, gateSmooth, gateDuty, delayTime, delaySlew, delayFeedback, delaySend, delayReturn, delaySpread,
+                   gateStep, gateSmooth, gateDuty, delayTime, delayFeedback,
                    strSpeed, strGrain, strSmooth, strJitter, strGm, strAttack, strRelease, numG2Params };
     static const char* const g2Ids[numG2Params];
     void updateG2Settings();
