@@ -16,6 +16,16 @@
 #include "LfoEngine.h"
 #include "Regions.h"
 
+// A knob for a note length: a position in a list of notes. It steps from note
+// to note, unless the timeline's Snap is off: then it also takes every length in
+// between, and shows milliseconds at the current tempo.
+class NoteLengthParameter : public juce::AudioParameterFloat
+{
+public:
+    NoteLengthParameter (const juce::String& id, const juce::String& title, const glitch2::NoteList& notes,
+                         const char* initial, const std::atomic<int>& snap, const std::atomic<float>& bpm);
+};
+
 class OpenGlitchAudioProcessor : public juce::AudioProcessor,
                                  private juce::AudioProcessorValueTreeState::Listener,
                                  private juce::AsyncUpdater
@@ -58,6 +68,12 @@ public:
     // Exposed for the editor: parameter tree and the sequencer position last
     // reported by the Heavy context (-1 before playback). In Loop mode that is
     // the step within the pattern; in Song mode the absolute song 16th.
+private:
+    // The note-length parameters read these, so they come first.
+    std::atomic<int> timelineSnap { 0 };
+    std::atomic<float> displayBpm { 120.0f };
+
+public:
     juce::AudioProcessorValueTreeState apvts;
     int getCurrentStep() const noexcept { return playheadStep.load (std::memory_order_relaxed); }
     float getDisplayBpm() const noexcept { return displayBpm.load (std::memory_order_relaxed); }
@@ -213,7 +229,7 @@ public:
     juce::String getLoopFileName() const { return loopFileName; } // message thread only
 
 private:
-    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() const;
 
     // Pattern storage
     void parameterChanged (const juce::String& parameterID, float newValue) override;
@@ -259,7 +275,7 @@ private:
     glitch::TripleBuffer<SongSnapshot> songBuffer;
     glitch::TripleBuffer<LoopSnapshot> loopBuffer;
     std::atomic<int> regionsVersion { 0 };
-    std::atomic<int> songBars { 32 }, timelineZoom { 1 }, timelineScroll { 0 }, timelineSnap { 0 };
+    std::atomic<int> songBars { 32 }, timelineZoom { 1 }, timelineScroll { 0 };
     std::atomic<int> hostMeter { 0 };                                // packed; 0 = the host reports none
     std::atomic<int> manualMeter { glitch::packMeter (glitch::Meter {}) };
     std::atomic<bool> timelineFollow { true };
@@ -391,7 +407,6 @@ private:
     long long lastFiredPos = std::numeric_limits<long long>::min();
 
     std::atomic<int> playheadStep { -1 };
-    std::atomic<float> displayBpm { 120.0f };
     std::atomic<int> diagTransport { transportUnknown };
     std::atomic<juce::uint32> diagTickCount { 0 };
     std::atomic<float> diagWet { 0.0f };

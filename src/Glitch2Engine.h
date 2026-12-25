@@ -75,6 +75,36 @@ inline int indexOf (const NoteList& notes, const std::string& name)
     return 0;
 }
 
+// The length at a position in a list, which may fall between two notes: the
+// lengths in between are filled in evenly by ratio. Shares of the region have
+// nothing in between, so there the nearest entry counts.
+inline double beatsAt (const NoteList& notes, double position)
+{
+    const int last = (int) notes.size() - 1;
+    const int nearest = std::clamp ((int) std::lround (position), 0, last);
+    if (std::abs (position - nearest) < 1.0e-3 || notes[(size_t) nearest].beats < 0.0)
+        return notes[(size_t) nearest].beats;
+    const int i = std::clamp ((int) std::floor (position), 0, last - 1);
+    const double a = notes[(size_t) i].beats, b = notes[(size_t) i + 1].beats;
+    if (a < 0.0) // just short of the longest note
+        return b;
+    return a * std::pow (b / a, std::clamp (position - i, 0.0, 1.0));
+}
+
+// The other way round, for a length in beats; the ends of the list are the limits.
+inline double positionOf (const NoteList& notes, double beats)
+{
+    size_t i = 0;
+    while (notes[i].beats < 0.0)
+        ++i;
+    if (beats >= notes[i].beats)
+        return (double) i;
+    for (; i + 1 < notes.size(); ++i)
+        if (beats >= notes[i + 1].beats)
+            return (double) i + std::log (notes[i].beats / beats) / std::log (notes[i].beats / notes[i + 1].beats);
+    return (double) notes.size() - 1.0;
+}
+
 // --- settings ---------------------------------------------------------------
 
 struct Settings

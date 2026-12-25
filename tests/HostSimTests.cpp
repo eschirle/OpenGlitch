@@ -1645,6 +1645,88 @@ TEST_CASE ("reverser: BOUNCE is off to begin with, and the button turns it on", 
     REQUIRE (h.proc.apvts.getRawParameterValue ("g2_rev_bounce")->load() > 0.5f);
 }
 
+TEST_CASE ("time knobs: smooth and in ms with Snap off, note to note otherwise", "[host][ui][snap]")
+{
+    Harness h;
+    h.playhead.bpm = 120.0;
+    h.run (0.05);
+    EffectPanel panel (h.proc.apvts);
+    auto refresh = [&] { panel.refreshLengths (h.proc.getTimelineSnap(), h.proc.getDisplayBpm()); };
+    auto raw = [&] (const char* id) { return h.proc.apvts.getRawParameterValue (id)->load(); };
+    auto slider = [&] (const char* id) { return dynamic_cast<juce::Slider*> (panel.findChildWithID (id)); };
+    auto text = [&] (const char* id) { auto* s = slider (id); return s->getTextFromValue (s->getValue()); };
+    refresh();
+    auto* time = slider ("g2_delay_time");
+    const double sixteenth = time->getValue();
+    REQUIRE (text ("g2_delay_time") == "1/16");
+    time->setValue (sixteenth + 0.3, juce::sendNotificationSync);
+    REQUIRE (std::abs (time->getValue() - sixteenth) < 1.0e-6);
+    REQUIRE (time->getInterval() > 0.5);
+    const double longest = time->getMinimum(), shortest = time->getMaximum();
+
+    h.proc.setTimelineSnap (glitch::Snap::off);
+    refresh();
+    REQUIRE (text ("g2_delay_time") == "125 ms");
+    REQUIRE (text ("g2_tape_up") == "2000 ms");
+    REQUIRE (text ("g2_rev_length") == "Region"); // follows the region, so there is no time to show
+    REQUIRE (! (std::abs (time->getMinimum() - longest) > 0.0));
+    REQUIRE (! (std::abs (time->getMaximum() - shortest) > 0.0));
+    for (const char* id : { "g2_tape_up", "g2_retrig_start", "g2_retrig_end", "g2_shuf_size", "g2_gate_step", "g2_delay_time" })
+    {
+        INFO (id);
+        REQUIRE (text (id).endsWith (" ms"));
+        const double from = slider (id)->getValue();
+        slider (id)->setValue (from + 0.3, juce::sendNotificationSync);
+        REQUIRE (std::abs ((double) raw (id) - from - 0.3) < 1.0e-4);
+    }
+    REQUIRE (raw ("g2_retrig_link") < 0.5f); // FINAL moved on its own
+    time->setValue (time->getValueFromText ("100 ms"), juce::sendNotificationSync);
+    REQUIRE (text ("g2_delay_time") == "100 ms");
+    REQUIRE (std::abs (time->getValueFromText ("0.1 s") - time->getValue()) < 1.0e-4);
+    REQUIRE (std::abs (time->getValueFromText ("1/16") - sixteenth) < 1.0e-6);
+    const float smooth = raw ("g2_delay_time");
+
+    // It keeps its place in the beat, so the time shown follows the tempo.
+    h.playhead.bpm = 60.0;
+    h.run (0.05);
+    refresh();
+    REQUIRE (text ("g2_delay_time") == "200 ms");
+
+    // Saved and loaded as it is.
+    juce::MemoryBlock state;
+    h.proc.getStateInformation (state);
+    Harness other;
+    other.proc.setStateInformation (state.getData(), (int) state.getSize());
+    REQUIRE (std::abs (other.proc.apvts.getRawParameterValue ("g2_delay_time")->load() - smooth) < 1.0e-4f);
+
+    // Snap on shows the nearest note; off again, nothing was lost.
+    h.proc.setTimelineSnap (glitch::Snap::eighth);
+    refresh();
+    REQUIRE (text ("g2_delay_time").startsWith ("1/"));
+    REQUIRE (std::abs (time->getValue() - std::round (time->getValue())) < 1.0e-6);
+    h.proc.setTimelineSnap (glitch::Snap::off);
+    refresh();
+    REQUIRE (std::abs (time->getValue() - (double) smooth) < 1.0e-4);
+}
+
+TEST_CASE ("time knobs: a length between two notes is heard only with Snap off", "[host][snap]")
+{
+    auto render = [] (glitch::Snap snap, float move)
+    {
+        Harness h;
+        h.proc.setTimelineSnap (glitch::Snap::off);
+        h.setAllSteps (7.0f);
+        h.setParam ("g2_gate_step", h.proc.apvts.getRawParameterValue ("g2_gate_step")->load() + move);
+        h.proc.setTimelineSnap (snap);
+        h.playhead.playing = true;
+        return h.run (1.0);
+    };
+    const auto note = render (glitch::Snap::sixteenth, 0.0f);
+    REQUIRE (maxDiff (note, render (glitch::Snap::off, 0.0f)) < 1.0e-6f);
+    REQUIRE (maxDiff (note, render (glitch::Snap::sixteenth, 0.4f)) < 1.0e-6f);
+    REQUIRE (maxDiff (note, render (glitch::Snap::off, 0.4f)) > 0.05f);
+}
+
 TEST_CASE ("retrigger: the link ties FINAL to INITIAL until FINAL moves", "[host][ui]")
 {
     Harness h;

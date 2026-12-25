@@ -2190,7 +2190,7 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     retrigEndAttachment = std::make_unique<juce::ParameterAttachment> (*state.getParameter ("g2_retrig_end"), [this] (float v)
     {
         retrigEnd = v;
-        if (retrigLinked && std::abs (retrigEnd - retrigStart) > 0.5f)
+        if (retrigLinked && std::abs (retrigEnd - retrigStart) > 0.001f)
             retrigLinkAttachment->setValueAsCompleteGesture (0.0f);
     });
     retrigLinkAttachment = std::make_unique<juce::ParameterAttachment> (*state.getParameter ("g2_retrig_link"), [this] (float v)
@@ -2289,6 +2289,14 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     setEffect (3);
 }
 
+// The mouse wheel moves by at least the interval, or it would never leave a note.
+static void setLengthSteps (juce::Slider& slider, bool smooth)
+{
+    auto range = slider.getNormalisableRange();
+    range.interval = smooth ? 0.0 : 1.0;
+    slider.setNormalisableRange (range);
+}
+
 EffectPanel::Knob* EffectPanel::addKnob (juce::AudioProcessorValueTreeState& state,
                                          const char* paramID, const char* name,
                                          const char* tooltip)
@@ -2308,9 +2316,33 @@ EffectPanel::Knob* EffectPanel::addKnob (juce::AudioProcessorValueTreeState& sta
 
     knob->attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
         state, paramID, knob->slider);
+    if (dynamic_cast<NoteLengthParameter*> (state.getParameter (paramID)) != nullptr)
+        setLengthSteps (knob->slider, lengthsSmooth);
 
     knobs.push_back (std::move (knob));
     return knobs.back().get();
+}
+
+void EffectPanel::refreshLengths (glitch::Snap snap, float bpm)
+{
+    const bool smooth = snap == glitch::Snap::off;
+    if (smooth == lengthsSmooth && juce::exactlyEqual (bpm, lengthsBpm))
+        return;
+    const bool switched = smooth != lengthsSmooth;
+    lengthsSmooth = smooth;
+    lengthsBpm = bpm;
+    for (auto& knob : knobs)
+    {
+        const auto id = knob->slider.getComponentID();
+        if (dynamic_cast<NoteLengthParameter*> (stateRef.getParameter (id)) == nullptr)
+            continue;
+        if (switched)
+        {
+            setLengthSteps (knob->slider, smooth);
+            knob->slider.setValue (stateRef.getRawParameterValue (id)->load(), juce::dontSendNotification);
+        }
+        knob->slider.updateText();
+    }
 }
 
 EffectPanel::Selector* EffectPanel::addSelector (const char* paramID, const char* name, const char* tooltip)
@@ -3274,6 +3306,7 @@ void EditorContent::timerCallback()
 {
     timelineView.refresh();
     sequencerBar.refresh();
+    effectPanel.refreshLengths (processorRef.getTimelineSnap(), processorRef.getDisplayBpm());
     const bool songMode = timelineView.isSongMode();
     shiftLeftButton.setEnabled (! songMode); // rotating is a loop idea
     shiftRightButton.setEnabled (! songMode);

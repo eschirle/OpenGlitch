@@ -649,4 +649,23 @@ TEST_CASE ("glitch2: time lists run from long to short", "[glitch2]")
             REQUIRE ((*list)[i - 1].beats > (*list)[i].beats);
     REQUIRE (glitch2::stepNotes()[(size_t) glitch2::indexOf (glitch2::stepNotes(), "1/16")].name == "1/16");
     REQUIRE (glitch2::reverseNotes()[1].beats < 0.0); // a share of the region
+
+    // Between the notes the lengths run on without gaps, within the same ends.
+    for (const auto* list : { &glitch2::tapeNotes(), &glitch2::retrigNotes(), &glitch2::reverseNotes(), &glitch2::gateNotes() })
+    {
+        const auto& notes = *list;
+        for (size_t i = 0; i < notes.size(); ++i)
+            REQUIRE (! (std::abs (glitch2::beatsAt (notes, (double) i) - notes[i].beats) > 0.0));
+        const double first = glitch2::positionOf (notes, 1000.0), last = (double) notes.size() - 1.0;
+        for (double p = first; p < last; p += 0.01)
+        {
+            const double now = glitch2::beatsAt (notes, p), next = glitch2::beatsAt (notes, p + 0.01);
+            REQUIRE (next <= now);
+            REQUIRE (next > now * 0.99);
+            REQUIRE (std::abs (glitch2::positionOf (notes, now) - p) < 0.0011);
+        }
+        REQUIRE (! (std::abs (glitch2::positionOf (notes, 0.0) - last) > 0.0));
+    }
+    REQUIRE (glitch2::beatsAt (glitch2::reverseNotes(), 0.4) < -0.9);
+    REQUIRE (glitch2::beatsAt (glitch2::reverseNotes(), 1.8) > 3.9);
 }

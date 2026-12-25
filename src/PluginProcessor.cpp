@@ -53,8 +53,48 @@ std::unique_ptr<juce::AudioParameterInt> makeInt (const char* id, const char* na
 }
 } // namespace
 
+static bool isSnapOff (const std::atomic<int>& snap) noexcept
+{
+    return snap.load (std::memory_order_relaxed) == (int) glitch::Snap::off;
+}
+
+NoteLengthParameter::NoteLengthParameter (const juce::String& id, const juce::String& title, const glitch2::NoteList& notes,
+                                          const char* initial, const std::atomic<int>& snap, const std::atomic<float>& bpm)
+    : juce::AudioParameterFloat (
+        juce::ParameterID (id, 1), title,
+        juce::NormalisableRange<float> (0.0f, (float) notes.size() - 1.0f, {}, {},
+            [&snap] (float start, float end, float v)
+            {
+                return juce::jlimit (start, end, isSnapOff (snap) ? v : std::round (v));
+            }),
+        (float) glitch2::indexOf (notes, initial),
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction ([&notes, &snap, &bpm] (float v, int)
+            {
+                const double beats = glitch2::beatsAt (notes, v);
+                if (! isSnapOff (snap) || beats < 0.0) // a share of the region has no fixed time
+                    return juce::String (notes[(size_t) juce::jlimit (0, (int) notes.size() - 1, juce::roundToInt (v))].name);
+                const double ms = beats * 60000.0 / juce::jmax (1.0f, bpm.load (std::memory_order_relaxed));
+                return juce::String (ms, ms < 99.95 ? 1 : 0) + " ms";
+            })
+            .withValueFromStringFunction ([&notes, &bpm, initial] (const juce::String& text)
+            {
+                const auto typed = text.trim();
+                for (size_t i = 0; i < notes.size(); ++i)
+                    if (typed.equalsIgnoreCase (juce::String (notes[i].name)))
+                        return (float) i;
+                double ms = typed.getDoubleValue();
+                if (typed.endsWithIgnoreCase ("s") && ! typed.endsWithIgnoreCase ("ms"))
+                    ms *= 1000.0;
+                if (ms <= 0.0)
+                    return (float) glitch2::indexOf (notes, initial);
+                return (float) glitch2::positionOf (notes, ms * bpm.load (std::memory_order_relaxed) / 60000.0);
+            }))
+{
+}
+
 // The effects' own parameters, mostly at Glitch 2's defaults.
-static std::unique_ptr<juce::AudioProcessorParameterGroup> createEffectsGroup()
+static std::unique_ptr<juce::AudioProcessorParameterGroup> createEffectsGroup (const std::atomic<int>& snap, const std::atomic<float>& bpm)
 {
     auto group = std::make_unique<juce::AudioProcessorParameterGroup> ("effects", "Effects", "|");
     auto percent = [&] (const char* id, const char* name, float initial, float min = 0.0f, float max = 1.0f)
@@ -70,10 +110,7 @@ static std::unique_ptr<juce::AudioProcessorParameterGroup> createEffectsGroup()
     };
     auto note = [&] (const char* id, const char* name, const glitch2::NoteList& notes, const char* initial)
     {
-        juce::StringArray items;
-        for (const auto& n : notes)
-            items.add (n.name);
-        choice (id, name, items, glitch2::indexOf (notes, initial));
+        group->addChild (std::make_unique<NoteLengthParameter> (id, name, notes, initial, snap, bpm));
     };
     auto number = [&] (const char* id, const char* name, float min, float max, float initial, float centre, const char* label, int decimals)
     {
@@ -231,7 +268,7 @@ float OpenGlitchAudioProcessor::outputKnob (int effect, lfo::Output knob) const 
     return modulate (lfo::outputsOf[effect - 1] + knob, raw->load (std::memory_order_relaxed));
 }
 
-juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::createParameterLayout()
+juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::createParameterLayout() const
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
 
@@ -302,7 +339,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::cr
     }
     layout.add (std::move (post));
 
-    layout.add (createEffectsGroup());
+    layout.add (createEffectsGroup (timelineSnap, displayBpm));
 
     auto master = std::make_unique<juce::AudioProcessorParameterGroup> ("master", "Master", "|");
     master->addChild (makeFloat ("master_drive", "Drive", 1.0f, 10.0f, 1.0f, 0.0f, "x"));
@@ -1200,9 +1237,10 @@ void OpenGlitchAudioProcessor::updateG2Settings()
 
     auto value = [this] (G2Param p) { return (double) g2Raw[p]->load (std::memory_order_relaxed); };
     auto index = [&] (G2Param p) { return (int) std::lround (value (p)); };
+    const bool snapOff = isSnapOff (timelineSnap);
     auto beats = [&] (G2Param p, const glitch2::NoteList& notes)
     {
-        return notes[(size_t) juce::jlimit (0, (int) notes.size() - 1, index (p))].beats;
+        return glitch2::beatsAt (notes, snapOff ? value (p) : std::round (value (p)));
     };
     auto modulated = [&] (G2Param p, lfo::Target target) { return (double) modulate (target, (float) value (p)); };
     // Between half and double, but no longer or shorter than the knob goes.

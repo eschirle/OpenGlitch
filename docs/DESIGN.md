@@ -204,7 +204,11 @@ picks the grid edits snap to: 1/4, 1/8, 1/8 triplet, 1/16, 1/16 triplet or
 1/32, counted from each bar line (so a 1/4 grid in 7/8 still starts on every
 downbeat, and the bar's last cell is shorter), or Off, which
 places starts and ends on any tick (a dropped chip or a click still makes
-a 1/16, resizes stop at 1/64, and the arrow keys nudge by 1/64). While
+a 1/16, resizes stop at 1/64, and the arrow keys nudge by 1/64). Off also
+frees the effects' note-length knobs (`NoteLengthParameter`): they take any
+length between their notes and show it in ms at the current tempo. The value
+is still a share of the beat, so it follows tempo changes; with Snap on, the
+nearest note is what plays. While
 drawing or resizing, a tag shows the region's length as a note value and
 in ms (e.g. "3/32 · 94 ms"; lengths that aren't a note value show only the
 time). In Loop mode the lane spans the pattern,

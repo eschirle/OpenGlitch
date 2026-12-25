@@ -41,7 +41,8 @@ and wrapped in [JUCE 8](https://github.com/juce-framework/JUCE).
 - Snap to 1/4, 1/8, 1/8 triplets, 1/16, 1/16 triplets or 1/32 (counted from
   each bar line), or off for free placement; regions
   move with swing, and a length readout shows notes and milliseconds while
-  you drag
+  you drag. With snap off, the effects' note-length knobs also turn smoothly
+  and show milliseconds
 - A live waveform behind the regions, coloured by the effect that played
 - UNDO / REDO buttons for timeline edits (50 steps); region edits also mark
   the DAW project as changed, so it asks to save

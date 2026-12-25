@@ -306,11 +306,16 @@ public:
 
     void setEffect (int effectIndex);
     int getEffect() const noexcept { return currentEffect; }
+    // Note-length knobs step from note to note, or run smoothly and show
+    // milliseconds while Snap is off. Call when either value may have changed.
+    void refreshLengths (glitch::Snap snap, float bpm);
 
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
+    bool lengthsSmooth = false;
+    float lengthsBpm = 0.0f;
     struct Knob
     {
         juce::Slider slider;
