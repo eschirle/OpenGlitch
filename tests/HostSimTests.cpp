@@ -1529,9 +1529,16 @@ TEST_CASE ("retrigger: the link ties FINAL to INITIAL until FINAL moves", "[host
     auto* link = dynamic_cast<juce::Button*> (panel.findChildWithID ("retrigLink"));
     REQUIRE (link != nullptr);
     REQUIRE (link->isVisible());
-    REQUIRE (value ("g2_retrig_link") == 0);
     const int initial = value ("g2_retrig_start");
-    REQUIRE (value ("g2_retrig_end") != initial);
+    REQUIRE (value ("g2_retrig_link") == 1); // the default
+    REQUIRE (link->getToggleState());
+    REQUIRE (value ("g2_retrig_end") == initial);
+    REQUIRE_FALSE (panel.findChildWithID ("g2_retrig_glide")->isEnabled());
+
+    link->onClick(); // unlinked, FINAL is free
+    h.setParam ("g2_retrig_end", (float) initial - 2.0f);
+    REQUIRE (value ("g2_retrig_link") == 0);
+    REQUIRE (value ("g2_retrig_start") == initial);
     REQUIRE (panel.findChildWithID ("g2_retrig_glide")->isEnabled());
 
     link->onClick(); // FINAL snaps to INITIAL
@@ -1558,6 +1565,28 @@ TEST_CASE ("retrigger: the link ties FINAL to INITIAL until FINAL moves", "[host
 
     panel.setEffect (1);
     REQUIRE_FALSE (link->isVisible());
+}
+
+TEST_CASE ("retrigger: loading an unlinked session keeps both lengths, with the panel open", "[host][ui][state]")
+{
+    for (int start : { 5, 12 })
+        for (int end : { 5, 8 })
+        {
+            Harness saved;
+            saved.setParam ("g2_retrig_link", 0.0f);
+            saved.setParam ("g2_retrig_start", (float) start);
+            saved.setParam ("g2_retrig_end", (float) end);
+            juce::MemoryBlock state;
+            saved.proc.getStateInformation (state);
+
+            Harness h; // starts linked
+            EffectPanel panel (h.proc.apvts);
+            h.proc.setStateInformation (state.getData(), (int) state.getSize());
+            auto value = [&] (const char* id) { return juce::roundToInt (h.proc.apvts.getRawParameterValue (id)->load()); };
+            REQUIRE (value ("g2_retrig_link") == 0);
+            REQUIRE (value ("g2_retrig_start") == start);
+            REQUIRE (value ("g2_retrig_end") == end);
+        }
 }
 
 TEST_CASE ("retrigger: linked without an editor, automating INITIAL moves every repeat", "[host]")

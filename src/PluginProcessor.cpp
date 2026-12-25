@@ -109,7 +109,7 @@ static std::unique_ptr<juce::AudioProcessorParameterGroup> createGlitch2Group (c
     percent ("g2_mod_spread", "Mod Spread", 0.0f, -1.0f);
 
     note ("g2_retrig_start", "Retrig Initial", glitch2::retrigNotes(), "1/64");
-    note ("g2_retrig_end", "Retrig Final", glitch2::retrigNotes(), "1/16");
+    note ("g2_retrig_end", "Retrig Final", glitch2::retrigNotes(), "1/64"); // same as Initial: they start linked
     percent ("g2_retrig_glide", "Retrig Glide", 1.0f, 0.0f, 2.0f); // of the region; past 100% it stops short of the final length
     percent ("g2_retrig_decay", "Retrig Decay", 0.0f, 0.0f, 2.0f); // 100%: silent as the region ends
     group->addChild (std::make_unique<juce::AudioParameterInt> (
@@ -118,7 +118,7 @@ static std::unique_ptr<juce::AudioProcessorParameterGroup> createGlitch2Group (c
             [] (int v, int) { return (v > 0 ? "+" : "") + juce::String (v); })));
     // Linked, the final length is the initial one, so every repeat is alike.
     group->addChild (std::make_unique<juce::AudioParameterBool> (
-        juce::ParameterID ("g2_retrig_link", 1), "G2 Retrig Link", false));
+        juce::ParameterID ("g2_retrig_link", 1), "G2 Retrig Link", true));
 
     note ("g2_shuf_size", "Shuffle Size", glitch2::stepNotes(), "1/16");
     group->addChild (makeInt ("g2_shuf_range", "G2 Shuffle Range", 1, 8, 2, "beats"));

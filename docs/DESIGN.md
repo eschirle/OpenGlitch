@@ -119,8 +119,8 @@ TapeStop, Modulator, Retrigger, Shuffler and Reverser have one version, in
 C++; the patch plays effects 1 to 5 dry. The Modulator is Glitch 2's plus OpenGlitch's tempo sync.
 The Retrigger is Glitch 2's plus OpenGlitch's pitch: pitched up, a repeat
 needs more audio than has gone by, so it starts before the region and ends
-where an unpitched one would. Linking its two lengths gives OpenGlitch's
-steady repeats. The Shuffler is Glitch 2's slicing with one slice length, and
+where an unpitched one would. Its two lengths start linked, which gives
+OpenGlitch's steady repeats. The Shuffler is Glitch 2's slicing with one slice length, and
 OpenGlitch's way of choosing: every slice in range is equally likely, the live
 one included, and the range reaches back before the region (but not before
 playback started). A slice picked to play backwards is always an earlier one.
