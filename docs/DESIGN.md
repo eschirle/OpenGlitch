@@ -13,7 +13,7 @@ at CMake configure time, built as a static library, and wrapped in JUCE 8
 on the next build.
 
 - `pd/glitch_clock.pd` — the 16-step sequencer
-- `pd/fx_*.pd` — the Pd effects (all but TapeStop, Modulator and Retrigger) plus dry
+- `pd/fx_*.pd` — the Pd effects (all but the first four) plus dry
 - `pd/glitch_post.pd` — the per-effect output stage
 - `pd/glitch_master.pd` — master drive / filter / mix
 - `src/` — JUCE processor and editor
@@ -66,7 +66,7 @@ crossfades (De-Click, 1–30 ms). Effect indices:
 | 1 | TapeStop | slows to a stop across the region (C++ only, see below) | `g2_tape_down`, `g2_tape_up`, `g2_tape_mode` |
 | 2 | Modulator | ring mod, tremolo → metallic (C++ only) | `g2_mod_freq`, `g2_mod_depth`, `g2_mod_fm`, `fx_mod_sync`; behind MORE: `g2_mod_osc`, `_spread`, `_attack`, `_release` |
 | 3 | Retrigger | repeats the start of the region (C++ only) | `g2_retrig_start`, `_end`, `_link`, `_glide`, `_decay`, `_pitch` |
-| 4 | Shuffler | swaps in a random earlier step | `fx_shuffle_range` |
+| 4 | Shuffler | plays recent slices in random order (C++ only) | `g2_shuf_size`, `_range`, `_reverse` |
 | 5 | Reverser | plays recent audio backwards, per-channel amounts | `fx_rev_left`, `fx_rev_right` |
 | 6 | Crusher | sample-rate crush + bit depth + drive | `fx_crush_rate`, `fx_crush_drive`, `fx_crush_bits` |
 | 7 | Gater | rhythmic chopper | `fx_gate_rate`, `fx_gate_duty` |
@@ -116,13 +116,17 @@ there; `<` `>` rotate the grid within its length. Four factory templates
 
 ## Two versions of each effect
 
-TapeStop, Modulator and Retrigger have one version, in C++; the patch plays
-effects 1 to 3 dry. The Modulator is Glitch 2's plus OpenGlitch's tempo sync.
+TapeStop, Modulator, Retrigger and Shuffler have one version, in C++; the
+patch plays effects 1 to 4 dry. The Modulator is Glitch 2's plus OpenGlitch's tempo sync.
 The Retrigger is Glitch 2's plus OpenGlitch's pitch: pitched up, a repeat
 needs more audio than has gone by, so it starts before the region and ends
 where an unpitched one would. Linking its two lengths gives OpenGlitch's
-steady repeats. Every
-other effect comes in two versions, for A/B comparison. The
+steady repeats. The Shuffler is Glitch 2's slicing with one slice length, and
+OpenGlitch's way of choosing: every slice in range is equally likely, the live
+one included, and the range reaches back before the region (but not before
+playback started). A slice picked to play backwards is always an earlier one.
+
+Every other effect comes in two versions, for A/B comparison. The
 GLITCH 2 / OPENGLITCH switch in the knob panel (`fxN_engine`) picks which one
 plays; each has its own knobs, and shift-click switches them all. All start
 on Glitch 2. Switching while the effect plays restarts it in the other
@@ -137,9 +141,8 @@ versions. It has its own output strip (a four-pole filter with Glitch 2's
 default resonance and a Bandstop mode, on the same knobs) and its own 1 ms fades, so De-Click doesn't
 affect it.
 
-Its effects start clean at every trigger and know only the audio since then:
-a Shuffler region shorter than a slice, or a Delay region shorter than its
-time, changes nothing, and echoes end with the region. TapeStop and Stretcher
+Its other effects start clean at every trigger and know only the audio since
+then: a Delay region shorter than its time changes nothing, and echoes end with the region. TapeStop and Stretcher
 regions can be 15 s long; the others have no limit.
 
 Defaults are Glitch 2's, and the OpenGlitch versions use the nearest match

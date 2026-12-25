@@ -10,7 +10,7 @@ not in 1.0.
 | Original | OpenGlitch | Status |
 |---|---|---|
 | Amount | `master_mix` (MIX fader) | Adapted — one wet/dry blend instead of Amount + Output Mix |
-| Seed | `seq_seed` (SEED box) | Implemented — also seeds the Pd-side chaos & shuffler randoms; 0 = fresh seed each session |
+| Seed | `seq_seed` (SEED box) | Implemented — also seeds chaos and the shuffler; 0 = fresh seed each session |
 | De-Click | `seq_declick` (CLICK fader, 1–30 ms) | Implemented — drives every effect gate's equal-power crossfade |
 | Step Envelope (steps + mode) | `seq_stepenv` (ENV fader) | Adapted — single per-step volume decay over the step/span |
 | Overdrive Mix / Gain | `master_drive_mix` / `master_drive` | Implemented |
@@ -42,7 +42,7 @@ not in 1.0.
 | 3 Retrigger | Speed | `g2_retrig_start`, `g2_retrig_end`, `g2_retrig_link` | Adapted — note lengths |
 | 3 Retrigger | Pitch | `g2_retrig_pitch` (works across the full range, incl. pitch-up) | Implemented |
 | 3 Retrigger | Length / S.Change | — | Deferred |
-| 4 Shuffler | Minimum / Maximum | `fx_shuffle_range` | Adapted — single range control |
+| 4 Shuffler | Minimum / Maximum | `g2_shuf_size`, `g2_shuf_range`, `g2_shuf_reverse` | Adapted — one slice length, range in beats |
 | 5 Reverser | Left / Right | `fx_rev_left` / `fx_rev_right` | Implemented — per-channel reverse amounts (defaults 100%/100%) |
 | 5 Reverser | Ping Pong mode | — | Deferred |
 | 6 Crusher | Amount (bits) | `fx_crush_bits` (1–16, LFO-modulatable) | Implemented |

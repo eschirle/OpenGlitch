@@ -297,9 +297,9 @@ TEST_CASE ("master: drive mix, resonance and filter mix are live", "[dsp][master
     REQUIRE (rms (hpBypassed) > rms (clean) * 0.8f);
 }
 
-TEST_CASE ("effects 1 to 3: the patch plays them dry, as JUCE plays the effects", "[dsp][fx]")
+TEST_CASE ("effects 1 to 4: the patch plays them dry, as JUCE plays the effects", "[dsp][fx]")
 {
-    for (float effect : { 1.0f, 2.0f, 3.0f })
+    for (float effect : { 1.0f, 2.0f, 3.0f, 4.0f })
     {
         HeavyHarness dry, wet;
         dry.setAllSteps (0.0f);
@@ -364,7 +364,7 @@ TEST_CASE ("smoothing: block-rate parameter jumps stay bounded", "[dsp][fx]")
     }
 }
 
-TEST_CASE ("seed: fixed seed reproduces chaos and shuffle", "[dsp][seq]")
+TEST_CASE ("seed: fixed seed reproduces chaos", "[dsp][seq]")
 {
     auto chaosRun = [] (float seed)
     {
@@ -382,22 +382,6 @@ TEST_CASE ("seed: fixed seed reproduces chaos and shuffle", "[dsp][seq]")
     REQUIRE (allFinite (a));
     REQUIRE (maxDiff (a, b) < 1e-6f);
     REQUIRE (maxDiff (a, c) > 0.01f);
-
-    auto shuffleRun = [] (float seed)
-    {
-        HeavyHarness h;
-        h.set ("seq_seed", seed);
-        h.setAllSteps (4.0f);
-        h.set ("fx_shuffle_range", 8.0f);
-        h.set ("host_playing", 1.0f);
-        h.run (0.5);
-        return h.run (1.5);
-    };
-    auto sa = shuffleRun (7.0f);
-    auto sb = shuffleRun (7.0f);
-    auto sc = shuffleRun (8.0f);
-    REQUIRE (maxDiff (sa, sb) < 1e-6f);
-    REQUIRE (maxDiff (sa, sc) > 0.01f);
 }
 
 TEST_CASE ("crusher: bit depth limits distinct output levels", "[dsp][fx]")

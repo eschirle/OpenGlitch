@@ -59,7 +59,7 @@ static const char* effectBlurb (int effectIndex)
         case 1: return "Slows the tape to a stop, like pulling the plug on a turntable.";
         case 2: return "Ring modulator: slow frequencies pulse, fast ones turn drums into robot bells.";
         case 3: return "Repeats the start of the region. Glide the length or shift the pitch for stutters.";
-        case 4: return "Swaps this step for a randomly chosen earlier one. Range sets how far back it digs.";
+        case 4: return "Plays recent slices in a random order. Now and then the original comes up too.";
         case 5: return "Plays the last moments backwards. Split LEFT and RIGHT for ping-pong reversals.";
         case 6: return "Decimates the sample rate and bit depth, then drives the wreckage into a hard clip.";
         case 7: return "Chops the step into rhythmic slices. Duty sets the size of the holes.";
@@ -73,7 +73,6 @@ static const char* glitch2Blurb (int effectIndex)
 {
     switch (effectIndex)
     {
-        case 4: return "Keeps replaying random slices from earlier in the region, so it needs one longer than a slice.";
         case 5: return "Plays forwards to point B, then back to A, over and over. Time sets the distance.";
         case 6: return "Lo-fi sampler: lower sample rate and bit depth. FM lets the input level push the rate.";
         case 7: return "Steps through the levels you draw, gliding between them.";
@@ -2224,8 +2223,6 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     blurb.setColour (juce::Label::textColourId, textDim);
     addAndMakeVisible (blurb);
 
-    knobsForEffect[4] = { addKnob (state, "fx_shuffle_range", "RANGE",
-                                   "How many steps back the shuffler may dig.") };
     knobsForEffect[5] = { addKnob (state, "fx_rev_left", "LEFT",
                                    "How much of the left channel plays reversed."),
                           addKnob (state, "fx_rev_right", "RIGHT",
@@ -2299,13 +2296,9 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     for (auto* attachment : { retrigStartAttachment.get(), retrigEndAttachment.get(), retrigLinkAttachment.get() })
         attachment->sendInitialUpdate();
     grayOutUnless ("g2_retrig_link", { knobsForGlitch2[3][2] }, [] (float linked) { return linked < 0.5f; }); // nothing to glide between
-    knobsForGlitch2[4] = { knob ("g2_shuf_min", "MIN", "Shortest slice."),
-                           knob ("g2_shuf_max", "MAX", "Longest slice."),
-                           knob ("g2_shuf_chance", "SHUFFLE", "Chance that a slice comes from earlier in the region."),
-                           knob ("g2_shuf_range", "RANGE", "How far back slices may come from."),
-                           knob ("g2_shuf_repeat", "REPEAT", "Chance that the last slice plays again."),
+    knobsForGlitch2[4] = { knob ("g2_shuf_size", "SIZE", "Length of each slice."),
+                           knob ("g2_shuf_range", "RANGE", "How far back slices may come from, in beats. That can be before the region."),
                            knob ("g2_shuf_reverse", "REVERSE", "Chance that a slice plays backwards.") };
-    selectorForGlitch2[4] = addSelector ("g2_shuf_feel", "FEEL", "Straight, triplet or dotted slice lengths.");
     knobsForGlitch2[5] = { knob ("g2_rev_time", "TIME", "Distance played before turning round. 1/2 region plays the first half, then plays it back in reverse."),
                            knob ("g2_rev_a", "POINT A", "Where the backward pass turns round, as a share of TIME."),
                            knob ("g2_rev_b", "POINT B", "Where the forward pass turns round, as a share of TIME.") };

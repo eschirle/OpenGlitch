@@ -77,7 +77,7 @@ struct Harness
     // The effects before firstWithTwoVersions only have the one version.
     void useOpenGlitch()
     {
-        for (int n = 4; n <= 9; ++n)
+        for (int n = OpenGlitchAudioProcessor::firstWithTwoVersions; n <= 9; ++n)
             setParam ("fx" + juce::String (n) + "_engine", 1.0f);
     }
 
@@ -1479,8 +1479,9 @@ TEST_CASE ("versions: the A/B switch hides for effects with one version", "[host
     REQUIRE (h.proc.apvts.getParameter ("fx1_engine") == nullptr);
     REQUIRE (h.proc.apvts.getParameter ("fx2_engine") == nullptr);
     REQUIRE (h.proc.apvts.getParameter ("fx3_engine") == nullptr);
+    REQUIRE (h.proc.apvts.getParameter ("fx4_engine") == nullptr);
     EffectPanel panel (h.proc.apvts);
-    for (int effect : { 1, 2, 3, 4, 1, 9 })
+    for (int effect : { 1, 2, 3, 4, 5, 1, 9 })
     {
         INFO ("effect " << effect);
         panel.setEffect (effect);
@@ -1488,6 +1489,18 @@ TEST_CASE ("versions: the A/B switch hides for effects with one version", "[host
         REQUIRE (panel.findChildWithID ("versionOpenGlitch")->isVisible() == (effect >= OpenGlitchAudioProcessor::firstWithTwoVersions));
         REQUIRE (panel.findChildWithID ("g2_tape_down")->isVisible() == (effect == 1));
     }
+}
+
+TEST_CASE ("shuffler: playback starting on it doesn't replay the last take", "[host]")
+{
+    Harness h;
+    h.setAllSteps (4.0f);
+    h.setParam ("seq_seed", 4.0f);
+    h.run (1.0); // stopped, with sound coming in
+    h.playhead.playing = true;
+    std::vector<float> in;
+    const auto first = h.run (0.1, &in); // inside the first 1/16
+    REQUIRE (maxDiff (first, in) < 0.02f);
 }
 
 TEST_CASE ("retrigger: the link ties FINAL to INITIAL until FINAL moves", "[host][ui]")
@@ -1652,13 +1665,13 @@ TEST_CASE ("versions: chaos plays both versions, and the choice is saved", "[hos
     const auto g2 = h.run (2.0, &in);
     REQUIRE (maxDiff (g2, in) > 0.05f);
 
-    h.setParam ("fx4_engine", 1.0f);
+    h.setParam ("fx9_engine", 1.0f);
     h.setParam ("g2_retrig_decay", 0.4f);
     juce::MemoryBlock state;
     h.proc.getStateInformation (state);
     Harness other;
     other.proc.setStateInformation (state.getData(), (int) state.getSize());
-    REQUIRE_FALSE (other.proc.usesGlitch2 (4));
+    REQUIRE_FALSE (other.proc.usesGlitch2 (9));
     REQUIRE (other.proc.usesGlitch2 (5));
     REQUIRE (std::abs (other.proc.apvts.getRawParameterValue ("g2_retrig_decay")->load() - 0.4f) < 0.001f);
 }
@@ -1867,12 +1880,15 @@ std::vector<ParityScenario> parityScenarios()
     {
         h.useOpenGlitch();
         for (const auto& [id, value] : std::initializer_list<std::pair<const char*, float>> {
-                 { "fx_shuffle_range", 4.0f }, { "fx_crush_rate", 2500.0f },
+                 { "fx_crush_rate", 2500.0f },
                  { "fx_crush_drive", 2.0f }, { "fx_crush_bits", 16.0f }, { "fx_gate_rate", 4.0f },
                  { "fx_delay_div", 0.75f }, { "fx_delay_feedback", 0.55f }, { "fx_stretch_speed", 0.5f } })
             h.setParam (id, value);
         for (int n = 1; n <= 9; ++n)
             h.setParam ("fx" + juce::String (n) + "_post_freq", 2000.0f);
+        // This guards the patch: effects it no longer plays leave the input alone.
+        for (int n = 1; n < OpenGlitchAudioProcessor::firstWithTwoVersions; ++n)
+            h.setParam ("fx" + juce::String (n) + "_mix", 0.0f);
         h.setParam ("seq_seed", 7.0f);
         h.playhead.playing = true;
     };

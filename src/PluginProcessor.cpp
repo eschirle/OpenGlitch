@@ -120,13 +120,8 @@ static std::unique_ptr<juce::AudioProcessorParameterGroup> createGlitch2Group (c
     group->addChild (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID ("g2_retrig_link", 1), "G2 Retrig Link", false));
 
-    const juce::StringArray sliceSizes { "1/4", "1/8", "1/16", "1/32", "1/64", "1/128", "1/256" };
-    choice ("g2_shuf_min", "Shuffle Min Slice", sliceSizes, 2);
-    choice ("g2_shuf_max", "Shuffle Max Slice", sliceSizes, 0);
-    choice ("g2_shuf_feel", "Shuffle Feel", { "Straight", "Triplet", "Dotted" }, 0);
-    percent ("g2_shuf_chance", "Shuffle Chance", 1.0f);
+    note ("g2_shuf_size", "Shuffle Size", glitch2::stepNotes(), "1/16");
     group->addChild (makeInt ("g2_shuf_range", "G2 Shuffle Range", 1, 8, 2, "beats"));
-    percent ("g2_shuf_repeat", "Shuffle Repeat", 0.0f);
     percent ("g2_shuf_reverse", "Shuffle Reverse", 0.0f);
 
     // Glitch 2 itself: 1/32, which is half of a 1/16 region. Half the region
@@ -168,7 +163,7 @@ const char* const OpenGlitchAudioProcessor::g2Ids[numG2Params] = {
     "g2_tape_down", "g2_tape_up", "g2_tape_mode", "g2_mod_freq", "g2_mod_depth", "g2_mod_osc", "g2_mod_fm",
     "g2_mod_attack", "g2_mod_release", "g2_mod_spread",
     "g2_retrig_start", "g2_retrig_end", "g2_retrig_glide", "g2_retrig_decay", "g2_retrig_pitch", "g2_retrig_link",
-    "g2_shuf_min", "g2_shuf_max", "g2_shuf_feel", "g2_shuf_chance", "g2_shuf_range", "g2_shuf_repeat", "g2_shuf_reverse",
+    "g2_shuf_size", "g2_shuf_range", "g2_shuf_reverse",
     "g2_rev_time", "g2_rev_a", "g2_rev_b",
     "g2_lofi_freq", "g2_lofi_bits", "g2_lofi_type", "g2_lofi_fm", "g2_lofi_attack", "g2_lofi_release",
     "g2_gate_smooth", "g2_gate_step", "g2_gate_steps",
@@ -250,7 +245,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::cr
     // Defaults match the Glitch 2 versions where the controls allow, so
     // switching between the two starts from a similar sound.
     auto effects = std::make_unique<juce::AudioProcessorParameterGroup> ("effects", "Effects", "|");
-    effects->addChild (makeInt ("fx_shuffle_range", "Shuffle Range", 1, 8, 8, "steps"));
     effects->addChild (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID ("fx_rev_left", 1), "Reverse Left",
         juce::NormalisableRange<float> (0.0f, 1.0f), 1.0f, percentAttributes()));
@@ -361,7 +355,7 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
 
     static const char* const linkedIds[] = {
         "seq_chaos", "seq_length", "seq_swing", "seq_declick", "seq_stepenv", "seq_seed",
-        "fx_shuffle_range", "fx_rev_left", "fx_rev_right",
+        "fx_rev_left", "fx_rev_right",
         "fx_crush_rate", "fx_crush_drive", "fx_gate_rate", "fx_gate_duty",
         "fx_delay_div", "fx_delay_feedback", "fx_stretch_speed",
         "master_drive", "master_drive_mix", "master_lowpass", "master_filter_type",
@@ -560,7 +554,6 @@ void OpenGlitchAudioProcessor::randomizeFxKnobs()
     auto rng = makeSeededRng (seedRaw, dicePressCount);
 
     juce::StringArray ids { "fx_mod_sync",
-                            "fx_shuffle_range",
                             "fx_crush_rate", "fx_crush_drive", "fx_gate_rate", "fx_gate_duty",
                             "fx_delay_div", "fx_delay_feedback", "fx_stretch_speed" };
     static const char* const postIds[] = { "post_mode", "post_freq", "pan", "mix", "gain" };
@@ -1237,12 +1230,8 @@ void OpenGlitchAudioProcessor::updateG2Settings()
                                    (double) modContrib[lfo::retrigPitch]);
     s.retrigGlide = value (retrigGlide);
     s.retrigDecay = value (retrigDecay);
-    s.shufMin = index (shufMin) + 2; // "1/4" is 2 to the power of 2
-    s.shufMax = index (shufMax) + 2;
-    s.shufFeel = index (shufFeel);
-    s.shufChance = value (shufChance);
+    s.shufSize = beats (shufSize, glitch2::stepNotes());
     s.shufRange = value (shufRange);
-    s.shufRepeat = value (shufRepeat);
     s.shufReverse = value (shufReverse);
     s.revTime = beats (revTime, glitch2::reverseNotes());
     s.revA = value (revA);
@@ -1440,6 +1429,8 @@ void OpenGlitchAudioProcessor::pushTransport (int numSamples)
         const double sr = getSampleRate();
         if (sr <= 0.0 || bpm <= 0.0)
             return; // a hostless/misconfigured caller must not unbound the tick loop
+        if (! wasPlaying)
+            g2.forget(); // the Shuffler shouldn't reach back past the start of playback
 
         // A mode switch re-fires the current 16th from the new source.
         const bool songMode = isSongMode();

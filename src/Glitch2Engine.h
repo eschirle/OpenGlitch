@@ -16,12 +16,14 @@
 // from there into the effect over 1 ms, and back again at the end. Like the
 // original, every effect starts from a clean state at its trigger: it only
 // knows the audio since the region began (so a region shorter than, say, the
-// delay time plays no echo).
+// delay time plays no echo). The Retrigger and Shuffler, which differ from the
+// original, also use what played before the region.
 namespace glitch2
 {
 constexpr double pi = 3.14159265358979323846;
 constexpr double tapeSeconds = 15.0; // recording length: the longest TapeStop / Stretcher region
 constexpr double retrigLookback = 4.6; // seconds: the longest repeat, 1/4D, at 20 BPM
+constexpr double historySeconds = 10.0; // how far back the Shuffler can reach at slow tempos
 
 // --- note lengths -----------------------------------------------------------
 // Time settings are picked from lists. beats is in quarter notes; negative
@@ -86,9 +88,8 @@ struct Settings
     double retrigStart = 0.0625, retrigEnd = 0.25, retrigDecay = 0.0; // decay: the level lost by the end of the region
     double retrigGlide = 1.0;                         // how long it takes to reach retrigEnd, in regions
     double retrigPitch = 1.0;                         // playback speed, 0.25 to 2
-    // 4 Shuffler: slice lengths as powers of two (4 = 1/16), feel 0 straight 1 triplet 2 dotted
-    int shufMin = 4, shufMax = 2, shufFeel = 0;
-    double shufChance = 1.0, shufRange = 2.0, shufRepeat = 0.0, shufReverse = 0.0;
+    // 4 Shuffler
+    double shufSize = 0.25, shufRange = 2.0, shufReverse = 0.0; // slice length and reach in beats, chance
     // 5 Reverser
     double revTime = -0.5, revA = 0.0, revB = 1.0;
     // 6 Crusher (Lofi)
@@ -212,6 +213,38 @@ struct Frame
     double l = 0.0, r = 0.0;
 };
 
+// The input so far, whatever is playing.
+struct History
+{
+    std::array<std::vector<float>, 2> ring;
+    size_t end = 0;      // where the next sample goes
+    long long heard = 0; // samples since playback started
+
+    void prepare (int size)
+    {
+        for (auto& r : ring)
+            r.assign ((size_t) size, 0.0f);
+        end = 0;
+        heard = 0;
+    }
+    void push (float l, float r) noexcept
+    {
+        ring[0][end] = l;
+        ring[1][end] = r;
+        if (++end == ring[0].size())
+            end = 0;
+        ++heard;
+    }
+    // The input `ago` samples before the latest one, or the oldest there is.
+    Frame back (int ago) const noexcept
+    {
+        const size_t size = ring[0].size();
+        const auto oldest = (int) std::clamp (heard - 1, 0LL, (long long) size - 1);
+        const size_t at = (end + size - 1 - (size_t) std::clamp (ago, 0, oldest)) % size;
+        return { (double) ring[0][at], (double) ring[1][at] };
+    }
+};
+
 // --- one playing effect -----------------------------------------------------
 class Voice
 {
@@ -225,12 +258,11 @@ public:
         for (auto& b : before)
             b.assign ((size_t) (sr * retrigLookback), 0.0f);
         delayLimit = (int) (sr * 60.0 / 32.0 * 1.5);     // longest echo, ~2.8 s
-        shuffleLength = std::min (capacity, (int) (sr * 60.0 / 32.0 * 4.0)); // 7.5 s
         smoothing = std::min (1.0, 44100.0 / sr / 64.0);
     }
 
     // Starts an effect from a clean state. spanSamples: the region's length.
-    void start (int newEffect, double spanSamples, const Settings& s, double beatSamples, Random& rng) noexcept
+    void start (int newEffect, double spanSamples, const Settings& s, double beatSamples) noexcept
     {
         effect = newEffect;
         span = std::max (1.0, spanSamples);
@@ -266,16 +298,13 @@ public:
         gatePos = gateFade = 0;
         grains = {};
         stretchPos = 0.0;
-        sliceClock = 0;
-        sliceStart = 0;
+        sliceLeft = 0.0;
         head = tail = 0;
         headDir = tailDir = 1;
         sliceFade = sliceFadeLength = 0;
         k1.value = effect == 2 ? s.modFreq : effect == 6 ? s.lofiFreq : s.delayFeedback;
         k2.value = effect == 2 ? s.modDepth : s.delaySend;
         k3.value = effect == 2 ? s.modOsc : s.delayReturn;
-        if (effect == 4)
-            pickSlice (s, rng);
         configure (s, beatSamples);
         delayNow[0] = delayTarget[0];
         delayNow[1] = delayTarget[1];
@@ -315,7 +344,7 @@ public:
         }
     }
 
-    Frame process (Frame in, const Settings& s, const SCurve& curve, Random& rng) noexcept
+    Frame process (Frame in, const History& history, const Settings& s, const SCurve& curve, Random& rng) noexcept
     {
         Frame wet = in;
         switch (effect)
@@ -323,7 +352,7 @@ public:
             case 1: wet = tapeStop (in, s, curve); break;
             case 2: wet = modulator (in, s); break;
             case 3: wet = retrigger (in, s, curve); break;
-            case 4: wet = shuffler (in, s, curve, rng); break;
+            case 4: wet = shuffler (history, s, curve, rng); break;
             case 5: wet = reverser (in, s); break;
             case 6: wet = lofi (in, s); break;
             case 7: wet = gater (in, s, curve); break;
@@ -463,79 +492,61 @@ private:
         return out;
     }
 
-    // Slices: at each boundary, replay the last slice, dig up an earlier one,
-    // or play live; then maybe backwards.
-    void pickSlice (const Settings& s, Random& rng) noexcept
+    // Starts the next slice: one of those within reach, the live one included,
+    // all equally likely. Positions count samples from the trigger, so audio
+    // from before the region is negative.
+    void pickSlice (const History& history, const Settings& s, Random& rng) noexcept
     {
-        const int lo = std::min (s.shufMin, s.shufMax), hi = std::max (s.shufMin, s.shufMax);
-        const double power = std::round (lo + rng.next() * (hi - lo));
-        const double feel = s.shufFeel == 1 ? 1.0 / 1.5 : s.shufFeel == 2 ? 1.5 : 1.0;
-        const double length = std::max (sr * 0.002, 4.0 * beat * feel / std::exp2 (power));
-        sliceLength = std::max (1, (int) std::lround (length));
-        const double reach = std::min ({ s.shufRange * beat, (double) written, (double) shuffleLength });
-        const int choices = (int) (reach / length);
-        sliceStart = written - (int) std::lround (length * std::round (rng.next() * choices));
+        const double length = std::max (sr * 0.002, s.shufSize * beat);
+        const double known = (double) (history.heard - 1);
+        int choices = (int) (std::min (s.shufRange * beat, known) / length + 1e-6);
+        if (choices == 0 && known >= length)
+            choices = 1; // a slice longer than RANGE
+        // Played backwards, the oldest slice runs one more length into the past.
+        choices = std::clamp (choices, 0, (int) (((double) history.ring[0].size() - sr * 0.004) / length) - 1);
+        // The live slice can't play backwards, as it hasn't happened yet.
+        const bool backwards = rng.next() < s.shufReverse && choices > 0;
+        const double pick = rng.next();
+        const int ago = backwards ? 1 + std::min (choices - 1, (int) (pick * choices))
+                                  : std::min (choices, (int) (pick * (choices + 1)));
+        tail = written - (int) std::lround (backwards ? length * (ago - 1) + 1.0 : length * ago);
+        tailDir = backwards ? -1 : 1;
+        sliceLeft += length;
     }
-    double readRing (int ch, int i) const noexcept
+    // At each boundary, jump to another slice.
+    Frame shuffler (const History& history, const Settings& s, const SCurve& curve, Random& rng) noexcept
     {
-        i %= shuffleLength;
-        return (double) buffer[(size_t) ch][(size_t) (i < 0 ? i + shuffleLength : i)];
-    }
-    Frame shuffler (Frame in, const Settings& s, const SCurve& curve, Random& rng) noexcept
-    {
-        // `written` counts on past the ring's length here; positions wrap.
-        const int now = written % shuffleLength;
-        buffer[0][(size_t) now] = (float) in.l;
-        buffer[1][(size_t) now] = (float) in.r;
-
-        if (sliceClock == 0)
+        if (sliceLeft <= 0.0)
         {
-            if (rng.next() >= s.shufRepeat)
+            if (sliceFade > 0) // very short slices: the last jump ends here
             {
-                if (rng.next() < s.shufChance)
-                    pickSlice (s, rng);
-                else
-                    sliceStart = written;
+                head = tail;
+                headDir = tailDir;
             }
-            sliceStart = std::clamp (sliceStart, std::max (0, written - shuffleLength + 1), written);
-            tail = sliceStart;
-            tailDir = rng.next() < s.shufReverse ? -1 : 1;
+            pickSlice (history, s, rng);
             // Bigger jumps in the waveform get longer crossfades, 0.25 to 2 ms.
-            const double jump = std::abs (readRing (0, head) - readRing (0, tail)) * 0.25;
+            const double jump = std::abs (history.back (written - head).l - history.back (written - tail).l) * 0.25;
             const double shape = (std::pow (16.0, std::pow (jump, 0.1)) - 1.0) / 15.0;
             sliceFadeLength = sliceFade = std::max (1, (int) std::lround (sr * (0.00025 + 0.00175 * (jump > 0.0 ? shape : 0.0))));
         }
+        sliceLeft -= 1.0;
 
-        Frame out { readRing (0, head), readRing (1, head) };
+        Frame out = history.back (written - head);
         if (sliceFade > 0)
         {
-            const Frame next { readRing (0, tail), readRing (1, tail) };
-            out = blend (out, next, curve ((double) (sliceFadeLength - sliceFade) / sliceFadeLength));
-            advance (tail, tailDir);
+            out = blend (out, history.back (written - tail), curve ((double) (sliceFadeLength - sliceFade) / sliceFadeLength));
+            tail += tailDir;
+            head += headDir;
             if (--sliceFade == 0)
             {
                 head = tail;
                 headDir = tailDir;
             }
-            else
-                advance (head, headDir);
         }
         else
-            advance (head, headDir);
-
+            head += headDir;
         ++written;
-        if (++sliceClock >= sliceLength)
-            sliceClock = 0;
         return out;
-    }
-    void advance (int& position, int& direction) const noexcept
-    {
-        position += direction;
-        if (position < 0) // reached the start of the recording: turn around
-        {
-            position = 0;
-            direction = 1;
-        }
     }
 
     // Out and back between two points of the recording.
@@ -690,7 +701,7 @@ private:
     }
 
     double sr = 44100.0, span = 1.0, beat = 22050.0, smoothing = 1.0 / 64.0;
-    int effect = 0, capacity = 0, shuffleLength = 1, delayLimit = 1;
+    int effect = 0, capacity = 0, delayLimit = 1;
     std::array<std::vector<float>, 2> buffer, before; // since the trigger, and just before it
     int written = 0, numBefore = 0;
     long long clock = 0; // samples since the trigger
@@ -701,8 +712,8 @@ private:
     double tapePos = 0.0; int tapeClock = 0; bool tapeUp = false;
     int loopPos = 0, loopTail = 0, loopFade = 0, loopLength = 0; double glide = 0.0, level = 1.0; // retrigger
     double loopStart = 0.0, loopRate = 1.0, tailStart = 0.0, tailRate = 1.0;
-    int sliceClock = 0, sliceLength = 1, sliceStart = 0, head = 0, tail = 0, headDir = 1, tailDir = 1,
-        sliceFade = 0, sliceFadeLength = 0;                 // shuffler
+    double sliceLeft = 0.0;                                 // shuffler
+    int head = 0, tail = 0, headDir = 1, tailDir = 1, sliceFade = 0, sliceFadeLength = 0;
     int revPos = 0; bool revBack = false;                   // reverser
     double holdPhase = 0.0; Frame held;                     // lofi
     int gateIndex = -1, gatePos = 0, gateFade = 0; double gateFrom = 1.0, gateTo = 1.0; // gater
@@ -726,9 +737,7 @@ public:
         sr = sampleRate > 0.0 ? sampleRate : 44100.0;
         for (auto& v : voices)
             v.prepare (sr);
-        for (auto& p : past)
-            p.assign ((size_t) (sr * retrigLookback) + 1, 0.0f);
-        pastEnd = 0;
+        history.prepare ((int) (sr * historySeconds));
         fadeLength = std::max (1, (int) (sr * 0.001));
         now = 0;
         reset();
@@ -743,6 +752,9 @@ public:
         effects[0] = effects[1] = 0;
         fade = fadeLength;
     }
+
+    // Playback starts over: what played before it is out of reach.
+    void forget() noexcept { history.heard = 0; }
 
     // Drops anything scheduled and fades back to the input now.
     void stop() noexcept
@@ -788,10 +800,7 @@ public:
                 --numEvents;
             }
             const float l = inL[i], r = inR[i];
-            past[0][pastEnd] = l;
-            past[1][pastEnd] = r;
-            if (++pastEnd == past[0].size())
-                pastEnd = 0;
+            history.push (l, r);
             if (effects[(size_t) current] == 0 && fade >= fadeLength) // bit-exact while idle
             {
                 outL[i] = l;
@@ -821,7 +830,7 @@ private:
 
     Frame run (int v, Frame in) noexcept
     {
-        return effects[(size_t) v] > 0 ? voices[(size_t) v].process (in, settings, curve, rng) : in;
+        return effects[(size_t) v] > 0 ? voices[(size_t) v].process (in, history, settings, curve, rng) : in;
     }
 
     // The old voice (or the input) fades out over 1 ms as the new one comes in.
@@ -832,9 +841,9 @@ private:
         current = 1 - current;
         effects[(size_t) current] = e.effect;
         if (e.effect > 0)
-            voices[(size_t) current].start (e.effect, e.span, settings, beat, rng);
+            voices[(size_t) current].start (e.effect, e.span, settings, beat);
         if (e.effect == 3)
-            voices[(size_t) current].remember (past, pastEnd);
+            voices[(size_t) current].remember (history.ring, history.end);
         fade = 0;
     }
 
@@ -845,8 +854,7 @@ private:
     Random rng;
     Settings settings;
     std::array<Voice, 2> voices;
-    std::array<std::vector<float>, 2> past; // the latest input, a ring
-    size_t pastEnd = 0;
+    History history;
     std::array<int, 2> effects {};
     int current = 0, fade = 0, fadeLength = 44;
     std::array<Event, maxEvents> events {};

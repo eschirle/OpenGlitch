@@ -209,21 +209,126 @@ TEST_CASE ("glitch2: delay echoes at half level, then halves, spread on one side
     REQUIRE (std::abs (out[1][7600] - 0.4f) < 0.01f); // 1.25x as long
 }
 
-TEST_CASE ("glitch2: shuffler replays earlier moments of the region only", "[glitch2]")
+// How many slices back the shuffler plays in the middle of each slice.
+static std::vector<double> slicesBack (Rig& rig, int start, int slices, double slice)
+{
+    rig.engine->trigger (4, slices * slice, start);
+    const auto out = rig.run (start + (int) (slices * slice), ramp);
+    std::vector<double> back;
+    for (int k = 0; k < slices; ++k)
+    {
+        const int i = start + (int) ((k + 0.5) * slice);
+        back.push_back ((i - timeOf (out[0][(size_t) i])) / slice);
+    }
+    return back;
+}
+
+TEST_CASE ("glitch2: shuffler picks every slice in range equally often, the original included", "[glitch2]")
 {
     Rig rig;
     rig.engine->seed (5);
-    rig.engine->trigger (4, 32 * sixteenth, 6000);
+    rig.settings.shufRange = 1.0; // 0 to 4 slices back
+    std::array<int, 5> count {};
+    bool fromBefore = false, fromInside = false;
+    const auto back = slicesBack (rig, 48000, 1000, sixteenth);
+    for (size_t k = 0; k < back.size(); ++k)
+    {
+        const int n = (int) std::lround (back[k]);
+        REQUIRE (std::abs (back[k] - n) < 0.001);
+        REQUIRE (n >= 0);
+        REQUIRE (n <= 4);
+        ++count[(size_t) n];
+        (n > (int) k ? fromBefore : fromInside) |= n > 0;
+    }
+    for (int c : count)
+        REQUIRE (std::abs (c - 200) < 50);
+    REQUIRE (fromBefore);
+    REQUIRE (fromInside);
+}
+
+TEST_CASE ("glitch2: shuffler works on a region of a single slice", "[glitch2]")
+{
+    int changed = 0;
+    for (int seed = 1; seed <= 200; ++seed)
+    {
+        Rig rig;
+        rig.engine->seed ((std::uint32_t) seed);
+        changed += slicesBack (rig, 72000, 1, sixteenth)[0] > 0.5;
+    }
+    REQUIRE (changed > 160); // 8 slices in 9: RANGE is 2 beats
+    REQUIRE (changed < 195);
+}
+
+TEST_CASE ("glitch2: shuffler reverses slices, all of them at 100%", "[glitch2]")
+{
+    for (double chance : { 0.0, 0.5, 1.0 })
+    {
+        INFO ("chance " << chance);
+        Rig rig;
+        rig.engine->seed (3);
+        rig.settings.shufReverse = chance;
+        rig.engine->trigger (4, 200 * sixteenth, 72000);
+        const auto out = rig.run (72000 + 1200000, ramp);
+        int reversed = 0;
+        for (int k = 0; k < 200; ++k)
+        {
+            const size_t i = (size_t) (72000 + k * 6000);
+            const double from = timeOf (out[0][i + 1000]), to = timeOf (out[0][i + 5000]);
+            REQUIRE (std::abs (std::abs (to - from) - 4000.0) < 1.0);
+            // Backwards or not, it is one whole slice of the recording.
+            REQUIRE (std::abs (std::remainder (std::min (from, to) - 1000.0, sixteenth)) < 2.0);
+            REQUIRE (std::max (from, to) < (double) i + 6000.0);
+            reversed += to < from ? 1 : 0;
+        }
+        REQUIRE (std::abs (reversed - 200 * chance) <= (chance > 0.0 && chance < 1.0 ? 30 : 0));
+    }
+}
+
+TEST_CASE ("glitch2: shuffler plays live until playback has a slice to give", "[glitch2]")
+{
+    Rig rig;
+    rig.engine->seed (5);
+    rig.run (96000, ramp);
+    rig.engine->forget(); // playback starts
+    rig.settings.shufReverse = 0.5;
+    rig.engine->trigger (4, 32 * sixteenth, 0);
     const auto out = rig.run (180000, ramp);
-    int moved = 0;
-    for (int i = 6100; i < 180000; ++i)
+    for (int i = 0; i < 180000; ++i)
     {
         const double t = timeOf (out[0][(size_t) i]);
-        REQUIRE (t > 5990.0); // nothing from before the region
-        REQUIRE (t < i + 2.0);
-        moved += i - t > 1000.0 ? 1 : 0;
+        REQUIRE (std::abs (t - std::clamp (t, i < 6000 ? i - 2.0 : -100.0, i + 2.0)) < 0.001);
     }
-    REQUIRE (moved > 60000);
+}
+
+TEST_CASE ("glitch2: shuffler stays inside its recording at slow tempos", "[glitch2]")
+{
+    for (double bpm : { 20.0, 60.0 })
+        for (double size : { 0.25, 1.5 })
+        {
+            INFO ("bpm " << bpm << " size " << size);
+            auto engine = std::make_unique<glitch2::Engine>();
+            engine->prepare (8000);
+            engine->seed (2);
+            glitch2::Settings s;
+            s.shufSize = size;
+            s.shufRange = 8.0;
+            s.shufReverse = 0.5;
+            const int n = 8000 * 120;
+            std::vector<float> in ((size_t) n), l ((size_t) n), r ((size_t) n);
+            for (int i = 0; i < n; ++i)
+                in[(size_t) i] = ramp (i);
+            engine->trigger (4, n, 0);
+            engine->process (in.data(), in.data(), l.data(), r.data(), n, s, bpm);
+            // Every sample continues the last one, forwards or backwards,
+            // except in the crossfades: at most 2 ms per slice.
+            int jumps = 0;
+            for (int i = 1; i < n; ++i)
+            {
+                const double step = std::abs (timeOf (l[(size_t) i]) - timeOf (l[(size_t) i - 1]));
+                jumps += std::abs (step - 1.0) > 0.3 ? 1 : 0;
+            }
+            REQUIRE (jumps < n / (size * 60.0 / bpm * 8000.0) * 17 + 20);
+        }
 }
 
 TEST_CASE ("glitch2: back-to-back regions and the end of a region crossfade", "[glitch2]")
@@ -279,11 +384,12 @@ TEST_CASE ("glitch2: extreme settings stay finite at every sample rate", "[glitc
                 s.tapeDown = s.tapeUp = 4.0 / 64.0;
                 s.modFm = s.lofiFm = e > 0 ? 10000.0 : -10000.0;
                 s.retrigDecay = 2.0 * e;
-                s.modOsc = s.modSpread = s.shufRepeat = s.shufReverse = s.gateSmooth = s.strSmooth = s.strJitter = e;
+                s.modOsc = s.modSpread = s.shufReverse = s.gateSmooth = s.strSmooth = s.strJitter = e;
                 s.retrigPitch = e > 0 ? 2.0 : 0.25;
                 s.retrigGlide = 2.0 * e;
                 s.retrigStart = s.retrigEnd = s.gateStep = s.delayTime = s.revTime = e > 0 ? 1.5 : 4.0 / 384.0;
-                s.shufMin = s.shufMax = extreme * 6 + 2;
+                s.shufSize = e > 0 ? 1.5 : 4.0 / 384.0;
+                s.shufRange = e > 0 ? 8.0 : 1.0;
                 s.lofiBits = 1.0 + 12.0 * e;
                 s.lofiUnsigned = extreme == 0;
                 s.revA = 1.0 - e;
