@@ -71,6 +71,7 @@ TEST_CASE ("glitch2: tape stop winds down across the whole region", "[glitch2]")
 TEST_CASE ("glitch2: retrigger goes from 1/64 to 1/16 repeats without clicks", "[glitch2]")
 {
     Rig rig;
+    rig.settings.retrigGlide = 0.25; // of the bar
     rig.engine->trigger (3, 16 * sixteenth, 0);
     const auto out = rig.run (60000, ramp);
     std::vector<int> restarts;
@@ -84,6 +85,82 @@ TEST_CASE ("glitch2: retrigger goes from 1/64 to 1/16 repeats without clicks", "
     Rig clicks;
     clicks.engine->trigger (3, 16 * sixteenth, 0);
     REQUIRE (largestStep (clicks.run (48000, tone)[0], 0, 48000) < 0.05f);
+}
+
+TEST_CASE ("glitch2: retrigger's glide is a share of the region", "[glitch2]")
+{
+    // Where each repeat starts, in a region of n samples.
+    auto starts = [] (double glide, int n)
+    {
+        Rig rig;
+        rig.settings.retrigGlide = glide;
+        rig.engine->trigger (3, n, 0);
+        const auto out = rig.run (n, ramp);
+        std::vector<int> found { 0 };
+        for (int i = 200; i < n; ++i)
+            if (timeOf (out[0][(size_t) i]) < 60.0 && i - found.back() > 200)
+                found.push_back (i);
+        return found;
+    };
+    // Each repeat is as long as the glide says at its start.
+    for (int n : { 6000, 24000, 96000 })
+        for (double glide : { 0.5, 1.0, 2.0 })
+        {
+            INFO ("region " << n << " glide " << glide);
+            const auto s = starts (glide, n);
+            REQUIRE (s.size() > 2);
+            for (size_t k = 1; k < s.size(); ++k)
+            {
+                const double done = std::min (1.0, s[k - 1] / (glide * n));
+                REQUIRE (std::abs (s[k] - s[k - 1] - (1500.0 + 4500.0 * done)) < 60.0);
+            }
+        }
+    // None: one repeat at the initial length, then the final one.
+    const auto s = starts (0.0, 24000);
+    REQUIRE (std::abs (s[1] - 1500) < 60);
+    REQUIRE (std::abs (s[2] - s[1] - 6000) < 60);
+}
+
+TEST_CASE ("glitch2: retrigger's decay goes by the region's length", "[glitch2]")
+{
+    for (int n : { 6000, 24000, 96000 })
+        for (double decay : { 0.0, 0.5, 1.0, 2.0 })
+        {
+            INFO ("region " << n << " decay " << decay);
+            Rig rig;
+            rig.settings.retrigDecay = decay;
+            rig.engine->trigger (3, n, 0);
+            const auto out = rig.run (n, full);
+            for (double at : { 0.25, 0.5, 0.75, 0.99 })
+                REQUIRE (std::abs (out[0][(size_t) (at * n)] - 0.5 * std::max (0.0, 1.0 - decay * at)) < 0.001);
+        }
+}
+
+TEST_CASE ("glitch2: retrigger pitch changes the speed of every repeat, not its length", "[glitch2]")
+{
+    // The region starts 12000 samples in, with 1/16 repeats throughout.
+    for (double pitch : { 0.25, 0.5, 1.5, 2.0 })
+    {
+        INFO ("pitch " << pitch);
+        Rig rig;
+        rig.settings.retrigStart = rig.settings.retrigEnd = 0.25;
+        rig.settings.retrigPitch = pitch;
+        rig.engine->trigger (3, 8 * sixteenth, 12000);
+        const auto out = rig.run (48000, ramp);
+        for (int repeat = 0; repeat < 5; ++repeat)
+        {
+            const int start = 12000 + repeat * 6001;
+            const double a = timeOf (out[0][(size_t) start + 1000]), b = timeOf (out[0][(size_t) start + 5000]);
+            REQUIRE (std::abs (b - a - 4000.0 * pitch) < 1.0);
+            // Slower starts at the region; faster ends where the first repeat did.
+            REQUIRE (std::abs (a - 1000.0 * pitch - (pitch < 1.0 ? 12000.0 : 18000.0 - 6000.0 * pitch)) < 60.0);
+        }
+
+        Rig clicks;
+        clicks.settings.retrigPitch = pitch;
+        clicks.engine->trigger (3, 16 * sixteenth, 12000);
+        REQUIRE (largestStep (clicks.run (60000, tone)[0], 0, 60000) < 0.06f);
+    }
 }
 
 TEST_CASE ("glitch2: reverser plays half the region forwards, then back", "[glitch2]")
@@ -201,7 +278,10 @@ TEST_CASE ("glitch2: extreme settings stay finite at every sample rate", "[glitc
                 s.tapeMode = extreme * 2;
                 s.tapeDown = s.tapeUp = 4.0 / 64.0;
                 s.modFm = s.lofiFm = e > 0 ? 10000.0 : -10000.0;
-                s.modOsc = s.modSpread = s.retrigDecay = s.shufRepeat = s.shufReverse = s.gateSmooth = s.strSmooth = s.strJitter = e;
+                s.retrigDecay = 2.0 * e;
+                s.modOsc = s.modSpread = s.shufRepeat = s.shufReverse = s.gateSmooth = s.strSmooth = s.strJitter = e;
+                s.retrigPitch = e > 0 ? 2.0 : 0.25;
+                s.retrigGlide = 2.0 * e;
                 s.retrigStart = s.retrigEnd = s.gateStep = s.delayTime = s.revTime = e > 0 ? 1.5 : 4.0 / 384.0;
                 s.shufMin = s.shufMax = extreme * 6 + 2;
                 s.lofiBits = 1.0 + 12.0 * e;
@@ -233,7 +313,7 @@ TEST_CASE ("glitch2: extreme settings stay finite at every sample rate", "[glitc
 
 TEST_CASE ("glitch2: time lists run from long to short", "[glitch2]")
 {
-    for (const auto* list : { &glitch2::retrigNotes(), &glitch2::retrigGlide(), &glitch2::stepNotes() })
+    for (const auto* list : { &glitch2::retrigNotes(), &glitch2::stepNotes() })
         for (size_t i = 1; i < list->size(); ++i)
             REQUIRE ((*list)[i - 1].beats > (*list)[i].beats);
     REQUIRE (glitch2::stepNotes()[(size_t) glitch2::indexOf (glitch2::stepNotes(), "1/16")].name == "1/16");

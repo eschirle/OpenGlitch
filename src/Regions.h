@@ -352,7 +352,6 @@ inline double maxRegionMs (int effect, double stretchSpeed) noexcept
 {
     switch (effect)
     {
-        case 3: return captureMs;                                       // reads back up to its length
         case 5: return captureMs * 0.5;                                 // reads back twice its length
         case 9: return stretchSpeed < 0.999 ? captureMs / (1.0 - stretchSpeed) : 0.0; // length x (1 - speed)
         default: return 0.0;

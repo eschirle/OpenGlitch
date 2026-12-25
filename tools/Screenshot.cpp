@@ -92,6 +92,11 @@ int main (int argc, char** argv)
         setParam ("seq_length", (float) length.getIntValue());
     }
 
+    // "--set g2_retrig_link=1" sets any one parameter.
+    if (auto set = option ("--set"); set.isNotEmpty())
+        setParam (set.upToFirstOccurrenceOf ("=", false, false).toRawUTF8(),
+                  set.fromFirstOccurrenceOf ("=", false, false).getFloatValue());
+
     // "--original" shows OpenGlitch's own version of the effects.
     if (flag ("--original"))
         for (int n = OpenGlitchAudioProcessor::firstWithTwoVersions; n <= 9; ++n)

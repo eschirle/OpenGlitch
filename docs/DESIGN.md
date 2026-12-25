@@ -13,7 +13,7 @@ at CMake configure time, built as a static library, and wrapped in JUCE 8
 on the next build.
 
 - `pd/glitch_clock.pd` — the 16-step sequencer
-- `pd/fx_*.pd` — the Pd effects (all but TapeStop and Modulator) plus dry
+- `pd/fx_*.pd` — the Pd effects (all but TapeStop, Modulator and Retrigger) plus dry
 - `pd/glitch_post.pd` — the per-effect output stage
 - `pd/glitch_master.pd` — master drive / filter / mix
 - `src/` — JUCE processor and editor
@@ -49,7 +49,7 @@ timeline draws the same warp: when swing changes, the off-beat lines and
 the regions snapped to them move together.
 
 Reader effects tap a shared 10 s capture buffer, which caps how long some
-regions can be (OpenGlitch versions): Retrigger D, Reverser D/2 and Stretcher
+regions can be (OpenGlitch versions): Reverser D/2 and Stretcher
 D/(1 − speed), where D is 9.9 s. The editor won't let a region be drawn or
 resized past its effect's limit at the current tempo (the length readout
 turns red at MAX); if the tempo drops later, playback cuts the region at
@@ -65,7 +65,7 @@ crossfades (De-Click, 1–30 ms). Effect indices:
 | 0 | Dry | untouched input | — |
 | 1 | TapeStop | slows to a stop across the region (C++ only, see below) | `g2_tape_down`, `g2_tape_up`, `g2_tape_mode` |
 | 2 | Modulator | ring mod, tremolo → metallic (C++ only) | `g2_mod_freq`, `g2_mod_depth`, `g2_mod_fm`, `fx_mod_sync`; behind MORE: `g2_mod_osc`, `_spread`, `_attack`, `_release` |
-| 3 | Retrigger | loops the step's first slice | `fx_retrigger_rate`, `fx_retrigger_pitch` |
+| 3 | Retrigger | repeats the start of the region (C++ only) | `g2_retrig_start`, `_end`, `_link`, `_glide`, `_decay`, `_pitch` |
 | 4 | Shuffler | swaps in a random earlier step | `fx_shuffle_range` |
 | 5 | Reverser | plays recent audio backwards, per-channel amounts | `fx_rev_left`, `fx_rev_right` |
 | 6 | Crusher | sample-rate crush + bit depth + drive | `fx_crush_rate`, `fx_crush_drive`, `fx_crush_bits` |
@@ -116,8 +116,12 @@ there; `<` `>` rotate the grid within its length. Four factory templates
 
 ## Two versions of each effect
 
-TapeStop and Modulator have one version, in C++; the patch plays effects 1
-and 2 dry. The Modulator is Glitch 2's plus OpenGlitch's tempo sync. Every
+TapeStop, Modulator and Retrigger have one version, in C++; the patch plays
+effects 1 to 3 dry. The Modulator is Glitch 2's plus OpenGlitch's tempo sync.
+The Retrigger is Glitch 2's plus OpenGlitch's pitch: pitched up, a repeat
+needs more audio than has gone by, so it starts before the region and ends
+where an unpitched one would. Linking its two lengths gives OpenGlitch's
+steady repeats. Every
 other effect comes in two versions, for A/B comparison. The
 GLITCH 2 / OPENGLITCH switch in the knob panel (`fxN_engine`) picks which one
 plays; each has its own knobs, and shift-click switches them all. All start
@@ -139,14 +143,15 @@ time, changes nothing, and echoes end with the region. TapeStop and Stretcher
 regions can be 15 s long; the others have no limit.
 
 Defaults are Glitch 2's, and the OpenGlitch versions use the nearest match
-their controls allow. Two exceptions: TapeStop winds down across the whole
-region (Glitch 2 itself: a 1/4 note), and Reverser turns round
-halfway through the region (Glitch 2 itself: every 1/32, the same thing on a
-1/16 region).
+their controls allow. The exceptions: Retrigger's glide and decay go by the
+region's length (0 to 200%) instead of a note length, TapeStop winds down across the
+whole region (Glitch 2 itself: a 1/4 note), and Reverser turns round halfway
+through the region (Glitch 2 itself: every 1/32, the same thing on a 1/16
+region).
 
 Chaos is rolled in the processor, not the patch, so that either version can
 play the random effect. LFO targets with a Glitch 2 counterpart (Mod Freq,
-Crush Rate, Crush Bits, Delay Feedback, Stretch Speed) move both versions;
+Retrig Pitch, Retrig Rate, Crush Rate, Crush Bits, Delay Feedback, Stretch Speed) move both versions;
 the other effect targets only move OpenGlitch's.
 
 ## Output stages

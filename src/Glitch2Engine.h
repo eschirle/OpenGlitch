@@ -21,6 +21,7 @@ namespace glitch2
 {
 constexpr double pi = 3.14159265358979323846;
 constexpr double tapeSeconds = 15.0; // recording length: the longest TapeStop / Stretcher region
+constexpr double retrigLookback = 4.6; // seconds: the longest repeat, 1/4D, at 20 BPM
 
 // --- note lengths -----------------------------------------------------------
 // Time settings are picked from lists. beats is in quarter notes; negative
@@ -59,7 +60,6 @@ inline NoteList withRegion (NoteList notes, bool half)
 
 inline const NoteList& tapeNotes()     { static const auto n = withRegion (notesBetween (8.0, 4.0 / 64.0), false); return n; }
 inline const NoteList& retrigNotes()   { static const auto n = notesBetween (1.5, 4.0 / 256.0 / 1.5); return n; }
-inline const NoteList& retrigGlide()   { static const auto n = notesBetween (4.0, 4.0 / 16.0); return n; }
 inline const NoteList& reverseNotes()  { static const auto n = withRegion (notesBetween (4.0, 4.0 / 256.0), true); return n; }
 inline const NoteList& stepNotes()     { static const auto n = notesBetween (1.5, 4.0 / 256.0 / 1.5); return n; }
 
@@ -83,7 +83,9 @@ struct Settings
     double modFreq = 440.0, modDepth = 1.0, modOsc = 0.0, modFm = 0.0; // modFm in Hz
     double modAttack = 2.5, modRelease = 25.0, modSpread = 0.0;
     // 3 Retrigger
-    double retrigStart = 0.0625, retrigEnd = 0.25, retrigGlide = 1.0, retrigDecay = 0.0;
+    double retrigStart = 0.0625, retrigEnd = 0.25, retrigDecay = 0.0; // decay: the level lost by the end of the region
+    double retrigGlide = 1.0;                         // how long it takes to reach retrigEnd, in regions
+    double retrigPitch = 1.0;                         // playback speed, 0.25 to 2
     // 4 Shuffler: slice lengths as powers of two (4 = 1/16), feel 0 straight 1 triplet 2 dotted
     int shufMin = 4, shufMax = 2, shufFeel = 0;
     double shufChance = 1.0, shufRange = 2.0, shufRepeat = 0.0, shufReverse = 0.0;
@@ -220,6 +222,8 @@ public:
         capacity = (int) (sr * tapeSeconds) + 8;
         for (auto& b : buffer)
             b.assign ((size_t) capacity, 0.0f);
+        for (auto& b : before)
+            b.assign ((size_t) (sr * retrigLookback), 0.0f);
         delayLimit = (int) (sr * 60.0 / 32.0 * 1.5);     // longest echo, ~2.8 s
         shuffleLength = std::min (capacity, (int) (sr * 60.0 / 32.0 * 4.0)); // 7.5 s
         smoothing = std::min (1.0, 44100.0 / sr / 64.0);
@@ -248,6 +252,9 @@ public:
         tapeClock = 0;
         tapeUp = s.tapeMode >= 2;
         loopPos = loopTail = loopFade = loopLength = 0;
+        loopRate = tailRate = 1.0;
+        loopStart = tailStart = 0.0;
+        numBefore = 0;
         glide = 0.0;
         level = 1.0;
         revPos = 0;
@@ -272,6 +279,20 @@ public:
         configure (s, beatSamples);
         delayNow[0] = delayTarget[0];
         delayNow[1] = delayTarget[1];
+    }
+
+    // Hands over the input from just before the trigger, out of a ring whose
+    // next write position is `end`. The Retrigger needs it to pitch up.
+    void remember (const std::array<std::vector<float>, 2>& ring, size_t end) noexcept
+    {
+        const size_t size = ring[0].size();
+        numBefore = (int) std::min ({ size, before[0].size(), (size_t) (1.5 * beat + sr * 0.001) + 16 });
+        const size_t count = (size_t) numBefore, start = (end + size - count) % size, first = std::min (count, size - start);
+        for (size_t ch = 0; ch < 2; ++ch)
+        {
+            std::copy_n (ring[ch].begin() + (std::ptrdiff_t) start, first, before[ch].begin());
+            std::copy_n (ring[ch].begin(), count - first, before[ch].begin() + (std::ptrdiff_t) first);
+        }
     }
 
     // Per block: everything that doesn't need a new value every sample.
@@ -384,7 +405,23 @@ private:
 
     // Repeats the start of the recording. The repeat length glides in length
     // (not rate) and is taken afresh at each repeat; each restart crossfades
-    // for 1 ms with where the last repeat was heading.
+    // for 1 ms with where the last repeat was heading. Pitched up, a repeat
+    // needs more audio than has gone by, so it starts before the trigger and
+    // catches up with the input as it ends.
+    Frame readLoop (int n, double start, double rate) const noexcept
+    {
+        if (rate > 0.999999 && rate < 1.000001)
+            return read (n);
+        const double pos = start + n * rate;
+        const int i = (int) std::floor (pos);
+        auto tap = [this] (int ch, int k)
+        {
+            return k >= 0 ? read (ch, k) : k >= -numBefore ? (double) before[(size_t) ch][(size_t) (numBefore + k)] : 0.0;
+        };
+        const double f = pos - i;
+        return { catmullRom (tap (0, i - 1), tap (0, i), tap (0, i + 1), tap (0, i + 2), f),
+                 catmullRom (tap (1, i - 1), tap (1, i), tap (1, i + 1), tap (1, i + 2), f) };
+    }
     Frame retrigger (Frame in, const Settings& s, const SCurve& curve) noexcept
     {
         record (in);
@@ -394,12 +431,21 @@ private:
             const double most = capacity - fade - 2.0;
             loopLength = (int) std::lround (std::min (most, samplesFor (s.retrigStart) * (1.0 - glide)
                                                                 + samplesFor (s.retrigEnd) * glide));
+            tailStart = loopStart;
+            tailRate = loopRate;
+            loopRate = std::clamp (s.retrigPitch, 0.25, 2.0);
+            loopStart = -3.0 - std::max (0.0, loopRate - 1.0) * (loopLength + fade); // 3: room to interpolate
+            if (clock == 0)
+            {
+                tailStart = loopStart;
+                tailRate = loopRate;
+            }
             loopFade = 0;
         }
-        Frame out = read (loopPos);
+        Frame out = readLoop (loopPos, loopStart, loopRate);
         if (loopFade < fade)
         {
-            out = blend (read (loopTail), out, curve ((double) loopFade / fade));
+            out = blend (readLoop (loopTail, tailStart, tailRate), out, curve ((double) loopFade / fade));
             ++loopTail;
             ++loopFade;
         }
@@ -412,8 +458,8 @@ private:
             loopTail = loopPos;
             loopPos = 0;
         }
-        glide = std::min (1.0, glide + 1.0 / samplesFor (s.retrigGlide));
-        level = std::max (0.0, level - s.retrigDecay / (beat * 0.25)); // one fade over the whole region
+        glide = std::min (1.0, glide + 1.0 / std::max (1.0, s.retrigGlide * span));
+        level = std::max (0.0, level - s.retrigDecay / span); // one fade, not one per repeat
         return out;
     }
 
@@ -645,8 +691,8 @@ private:
 
     double sr = 44100.0, span = 1.0, beat = 22050.0, smoothing = 1.0 / 64.0;
     int effect = 0, capacity = 0, shuffleLength = 1, delayLimit = 1;
-    std::array<std::vector<float>, 2> buffer;
-    int written = 0;
+    std::array<std::vector<float>, 2> buffer, before; // since the trigger, and just before it
+    int written = 0, numBefore = 0;
     long long clock = 0; // samples since the trigger
 
     Smoother k1, k2, k3; // the effect's own smoothed knobs
@@ -654,6 +700,7 @@ private:
     double phase = 0.0;                                     // modulator
     double tapePos = 0.0; int tapeClock = 0; bool tapeUp = false;
     int loopPos = 0, loopTail = 0, loopFade = 0, loopLength = 0; double glide = 0.0, level = 1.0; // retrigger
+    double loopStart = 0.0, loopRate = 1.0, tailStart = 0.0, tailRate = 1.0;
     int sliceClock = 0, sliceLength = 1, sliceStart = 0, head = 0, tail = 0, headDir = 1, tailDir = 1,
         sliceFade = 0, sliceFadeLength = 0;                 // shuffler
     int revPos = 0; bool revBack = false;                   // reverser
@@ -679,6 +726,9 @@ public:
         sr = sampleRate > 0.0 ? sampleRate : 44100.0;
         for (auto& v : voices)
             v.prepare (sr);
+        for (auto& p : past)
+            p.assign ((size_t) (sr * retrigLookback) + 1, 0.0f);
+        pastEnd = 0;
         fadeLength = std::max (1, (int) (sr * 0.001));
         now = 0;
         reset();
@@ -738,6 +788,10 @@ public:
                 --numEvents;
             }
             const float l = inL[i], r = inR[i];
+            past[0][pastEnd] = l;
+            past[1][pastEnd] = r;
+            if (++pastEnd == past[0].size())
+                pastEnd = 0;
             if (effects[(size_t) current] == 0 && fade >= fadeLength) // bit-exact while idle
             {
                 outL[i] = l;
@@ -779,6 +833,8 @@ private:
         effects[(size_t) current] = e.effect;
         if (e.effect > 0)
             voices[(size_t) current].start (e.effect, e.span, settings, beat, rng);
+        if (e.effect == 3)
+            voices[(size_t) current].remember (past, pastEnd);
         fade = 0;
     }
 
@@ -789,6 +845,8 @@ private:
     Random rng;
     Settings settings;
     std::array<Voice, 2> voices;
+    std::array<std::vector<float>, 2> past; // the latest input, a ring
+    size_t pastEnd = 0;
     std::array<int, 2> effects {};
     int current = 0, fade = 0, fadeLength = 44;
     std::array<Event, maxEvents> events {};

@@ -69,11 +69,11 @@ public:
     float getOutputPeak (int index) const noexcept { return outputPeaks[(size_t) index & 255]; }
     int getOutputPeakIndex() const noexcept { return outputPeakIndex.load (std::memory_order_relaxed); }
 
-    // Effects from Retrigger (3) on come in two versions for A/B comparison,
+    // Effects from Shuffler (4) on come in two versions for A/B comparison,
     // picked by their "fxN_engine" parameter: the Pd one, or the Glitch 2 one
     // (the default; see Glitch2Engine.h). Switching while the effect plays
-    // restarts it. Tapestop (1) and Modulator (2) only have the C++ version.
-    static constexpr int firstWithTwoVersions = 3;
+    // restarts it. The first three only have the C++ version.
+    static constexpr int firstWithTwoVersions = 4;
     bool usesGlitch2 (int effect) const noexcept
     {
         if (effect < firstWithTwoVersions)
@@ -284,7 +284,7 @@ private:
 
     // The Glitch 2 engine and its parameters.
     enum G2Param { tapeDown, tapeUp, tapeMode, modFreq, modDepth, modOsc, modFm, modAttack, modRelease, modSpread,
-                   retrigStart, retrigEnd, retrigGlide, retrigDecay,
+                   retrigStart, retrigEnd, retrigGlide, retrigDecay, retrigPitch, retrigLink,
                    shufMin, shufMax, shufFeel, shufChance, shufRange, shufRepeat, shufReverse,
                    revTime, revA, revB, lofiFreq, lofiBits, lofiType, lofiFm, lofiAttack, lofiRelease,
                    gateSmooth, gateStep, gateSteps, delayTime, delaySlew, delayFeedback, delaySend, delayReturn, delaySpread,

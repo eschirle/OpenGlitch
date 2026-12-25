@@ -1,9 +1,9 @@
 #N canvas 60 60 460 400 12;
-#X text 20 10 fx 0 Dry: untouched input \, selected when a step is empty \, or on effects 1 and 2 (Tapestop \, Modulator) \, which only JUCE plays (src/Glitch2Engine.h). Gated with the same 5ms crossfade as the effects.;
+#X text 20 10 fx 0 Dry: untouched input \, selected when a step is empty \, or on effects 1 to 3 (Tapestop \, Modulator \, Retrigger) \, which only JUCE plays (src/Glitch2Engine.h). Gated with the same 5ms crossfade as the effects.;
 #X obj 20 70 inlet~;
 #X obj 120 70 inlet~;
 #X obj 240 70 r glitch_fx;
-#X obj 240 100 < 3;
+#X obj 240 100 < 4;
 #X obj 240 130 pack f 5;
 #X obj 240 160 line~;
 #X obj 20 230 *~;

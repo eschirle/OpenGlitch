@@ -58,7 +58,7 @@ static const char* effectBlurb (int effectIndex)
     {
         case 1: return "Slows the tape to a stop, like pulling the plug on a turntable.";
         case 2: return "Ring modulator: slow frequencies pulse, fast ones turn drums into robot bells.";
-        case 3: return "Loops the first slice of the step. Detune the pitch for stutter arpeggios.";
+        case 3: return "Repeats the start of the region. Glide the length or shift the pitch for stutters.";
         case 4: return "Swaps this step for a randomly chosen earlier one. Range sets how far back it digs.";
         case 5: return "Plays the last moments backwards. Split LEFT and RIGHT for ping-pong reversals.";
         case 6: return "Decimates the sample rate and bit depth, then drives the wreckage into a hard clip.";
@@ -73,7 +73,6 @@ static const char* glitch2Blurb (int effectIndex)
 {
     switch (effectIndex)
     {
-        case 3: return "Repeats the start of the region, gliding from one repeat length to another.";
         case 4: return "Keeps replaying random slices from earlier in the region, so it needs one longer than a slice.";
         case 5: return "Plays forwards to point B, then back to A, over and over. Time sets the distance.";
         case 6: return "Lo-fi sampler: lower sample rate and bit depth. FM lets the input level push the rate.";
@@ -2198,6 +2197,22 @@ void GateStepsView::mouseUp (const juce::MouseEvent&)
             attachments[i]->endGesture();
 }
 
+void LinkButton::paintButton (juce::Graphics& g, bool highlighted, bool)
+{
+    const bool on = getToggleState();
+    const auto c = getLocalBounds().toFloat().getCentre();
+    const auto turn = juce::AffineTransform::rotation (-juce::MathConstants<float>::pi / 4.0f, c.x, c.y);
+    g.setColour (on ? colour : glitch::palette::textDim.withAlpha (highlighted ? 1.0f : 0.6f));
+    // Two links: overlapping while on, pulled apart while off.
+    const float w = 10.0f, h = 6.5f, offset = on ? 3.6f : 6.2f;
+    for (float side : { -1.0f, 1.0f })
+    {
+        juce::Path link;
+        link.addRoundedRectangle (c.x + side * offset - w * 0.5f, c.y - h * 0.5f, w, h, h * 0.5f);
+        g.strokePath (link, juce::PathStrokeType (1.8f), turn);
+    }
+}
+
 EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     : stateRef (state), gateSteps (state)
 {
@@ -2209,10 +2224,6 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     blurb.setColour (juce::Label::textColourId, textDim);
     addAndMakeVisible (blurb);
 
-    knobsForEffect[3] = { addKnob (state, "fx_retrigger_rate", "SLICES",
-                                   "How many slices of the step get looped."),
-                          addKnob (state, "fx_retrigger_pitch", "PITCH",
-                                   "Pitch of each repeat. Detune it for stutter arpeggios.") };
     knobsForEffect[4] = { addKnob (state, "fx_shuffle_range", "RANGE",
                                    "How many steps back the shuffler may dig.") };
     knobsForEffect[5] = { addKnob (state, "fx_rev_left", "LEFT",
@@ -2258,9 +2269,36 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     grayOutUnless ("fx_mod_sync", { modFreq }, [] (float sync) { return sync < 0.5f; });
     grayOutUnless ("g2_mod_fm", { modAttack, modRelease }, [] (float fm) { return std::abs (fm) >= 0.5f; }); // shows as 0
     knobsForGlitch2[3] = { knob ("g2_retrig_start", "INITIAL", "Length of the first repeat."),
-                           knob ("g2_retrig_end", "FINAL", "Length of the repeats once the transition is over."),
-                           knob ("g2_retrig_glide", "TRANSIT", "How long the change from INITIAL to FINAL takes."),
-                           knob ("g2_retrig_decay", "DECAY", "Fades the repeats out. At 100% they last a 1/16.") };
+                           knob ("g2_retrig_end", "FINAL", "Length of the repeats once the glide is over."),
+                           knob ("g2_retrig_glide", "GLIDE", "How much of the region it takes to get from INITIAL to FINAL. 100% uses all of it; above that, the region ends before FINAL."),
+                           knob ("g2_retrig_decay", "DECAY", "Fades the repeats out. 100% reaches silence as the region ends, 200% halfway through."),
+                           knob ("g2_retrig_pitch", "PITCH", "Pitch of the repeats in semitones. It changes their speed, not their length.") };
+    linkButton.setComponentID ("retrigLink");
+    linkButton.setTooltip ("Links FINAL to INITIAL, so every repeat has the same length. Moving FINAL unlinks them.");
+    linkButton.onClick = [this] { retrigLinkAttachment->setValueAsCompleteGesture (retrigLinked ? 0.0f : 1.0f); };
+    addChildComponent (linkButton);
+    retrigStartAttachment = std::make_unique<juce::ParameterAttachment> (*state.getParameter ("g2_retrig_start"), [this] (float v)
+    {
+        retrigStart = v;
+        if (retrigLinked)
+            retrigEndAttachment->setValueAsCompleteGesture (v);
+    });
+    retrigEndAttachment = std::make_unique<juce::ParameterAttachment> (*state.getParameter ("g2_retrig_end"), [this] (float v)
+    {
+        retrigEnd = v;
+        if (retrigLinked && std::abs (retrigEnd - retrigStart) > 0.5f)
+            retrigLinkAttachment->setValueAsCompleteGesture (0.0f);
+    });
+    retrigLinkAttachment = std::make_unique<juce::ParameterAttachment> (*state.getParameter ("g2_retrig_link"), [this] (float v)
+    {
+        retrigLinked = v > 0.5f;
+        linkButton.setToggleState (retrigLinked, juce::dontSendNotification);
+        if (retrigLinked)
+            retrigEndAttachment->setValueAsCompleteGesture (retrigStart);
+    });
+    for (auto* attachment : { retrigStartAttachment.get(), retrigEndAttachment.get(), retrigLinkAttachment.get() })
+        attachment->sendInitialUpdate();
+    grayOutUnless ("g2_retrig_link", { knobsForGlitch2[3][2] }, [] (float linked) { return linked < 0.5f; }); // nothing to glide between
     knobsForGlitch2[4] = { knob ("g2_shuf_min", "MIN", "Shortest slice."),
                            knob ("g2_shuf_max", "MAX", "Longest slice."),
                            knob ("g2_shuf_chance", "SHUFFLE", "Chance that a slice comes from earlier in the region."),
@@ -2465,6 +2503,8 @@ void EffectPanel::showVersion (bool isGlitch2)
     }
     gateSteps.setColour (colour);
     gateSteps.setVisible (isGlitch2 && currentEffect == 7);
+    linkButton.setColour (colour);
+    linkButton.setVisible (isGlitch2 && currentEffect == 3);
     moreButton.setVisible (isGlitch2 && ! moreKnobs[(size_t) currentEffect].empty());
     moreButton.setButtonText (showingMore ? "BACK" : "MORE");
     moreButton.setTooltip (showingMore ? "Back to the main controls." : "Shows this effect's other controls.");
@@ -2538,7 +2578,8 @@ void EffectPanel::resized()
     auto* selector = showingGlitch2 && ! showingMore ? selectorForGlitch2[(size_t) currentEffect] : nullptr;
     // Up to eight controls share the row, so they shrink to fit. A selector
     // that doesn't fit beside full-size knobs takes 78 pixels.
-    const int room = getWidth() - 20 - (selector != nullptr ? 82 : 0) - (gateSteps.isVisible() ? 150 : 0);
+    const int room = getWidth() - 20 - (selector != nullptr ? 82 : 0) - (gateSteps.isVisible() ? 150 : 0)
+                         - (linkButton.isVisible() ? 24 : 0);
     const int knobW = juce::jmin (84, room / juce::jmax (1, (int) shown.size()) - (shown.size() > 4 ? 0 : 4));
     const float nameHeight = knobW >= 70 ? 13.5f : knobW >= 50 ? 11.0f : 10.0f;
     for (auto* knob : shown)
@@ -2549,6 +2590,11 @@ void EffectPanel::resized()
         knob->slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, juce::jmin (78, knobW), 16);
         knob->slider.setBounds (x, top + 14, knobW, 84);
         x += knobW + (shown.size() > 4 ? 0 : 4);
+        if (linkButton.isVisible() && knob == shown.front()) // sits between INITIAL and FINAL
+        {
+            linkButton.setBounds (x, top + 32, 24, 24);
+            x += 24;
+        }
     }
     if (selector != nullptr)
     {

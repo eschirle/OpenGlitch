@@ -61,7 +61,7 @@ inline float applyMod (int target, float base, double c)
         case crushDrive:    return std::clamp (base + 4.5f * (float) c, 1.0f, 10.0f);
         case delayFeedback: return std::clamp (base + 0.5f * (float) c, 0.0f, 0.95f);
         case stretchSpeed:  return std::clamp (base + 0.45f * (float) c, 0.1f, 1.0f);
-        case retrigRate:    return std::clamp (base + 3.5f * (float) c, 1.0f, 8.0f);
+        case retrigRate:    return std::clamp (base * (float) std::exp2 (c), 0.5f, 2.0f); // a speed: 1 = as set
         case gateRate:      return std::clamp (base + 7.5f * (float) c, 1.0f, 16.0f);
         case crushBits:     return std::clamp (base + 7.5f * (float) c, 1.0f, 16.0f);
         default:            return base;

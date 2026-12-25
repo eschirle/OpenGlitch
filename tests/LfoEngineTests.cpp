@@ -58,7 +58,7 @@ TEST_CASE ("extended targets combine within their ranges", "[lfo]")
     REQUIRE_THAT (applyMod (crushDrive, 2.0f, 1.0), WithinAbs (6.5, 1e-4));
     REQUIRE_THAT (applyMod (delayFeedback, 0.55f, 1.0), WithinAbs (0.95, 1e-4));
     REQUIRE_THAT (applyMod (stretchSpeed, 0.5f, -1.0), WithinAbs (0.1, 1e-4));
-    REQUIRE_THAT (applyMod (retrigRate, 4.0f, 1.0), WithinAbs (7.5, 1e-4));
+    REQUIRE_THAT (applyMod (retrigRate, 1.0f, 1.0), WithinAbs (2.0, 1e-4));
     REQUIRE_THAT (applyMod (gateRate, 4.0f, 1.0), WithinAbs (11.5, 1e-4));
 
     // zero contribution stays an exact identity

@@ -39,8 +39,8 @@ not in 1.0.
 | 1 TapeStop | SlowDown / Delay / SpeedUp | `g2_tape_down`, `g2_tape_up`, `g2_tape_mode` | Adapted — follows Glitch 2: slow-down and speed-up times plus a play mode |
 | 2 Modulator | Frequency | `g2_mod_freq`, `g2_mod_depth` and more + `fx_mod_sync` tempo-sync | Implemented (sync is an addition; phase resets per region) |
 | 2 Modulator | Spread / FM Amt / FM Speed / Sine Mix | — | Deferred |
-| 3 Retrigger | Speed | `fx_retrigger_rate` (slices per step) | Adapted |
-| 3 Retrigger | Pitch | `fx_retrigger_pitch` (works across the full range, incl. pitch-up) | Implemented |
+| 3 Retrigger | Speed | `g2_retrig_start`, `g2_retrig_end`, `g2_retrig_link` | Adapted — note lengths |
+| 3 Retrigger | Pitch | `g2_retrig_pitch` (works across the full range, incl. pitch-up) | Implemented |
 | 3 Retrigger | Length / S.Change | — | Deferred |
 | 4 Shuffler | Minimum / Maximum | `fx_shuffle_range` | Adapted — single range control |
 | 5 Reverser | Left / Right | `fx_rev_left` / `fx_rev_right` | Implemented — per-channel reverse amounts (defaults 100%/100%) |

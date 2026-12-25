@@ -63,11 +63,11 @@ static std::unique_ptr<juce::AudioProcessorParameterGroup> createGlitch2Group (c
             juce::ParameterID ("fx" + juce::String (n) + "_engine", 1), effectNames[n] + " Version",
             juce::StringArray { "Glitch 2", "OpenGlitch" }, 0));
 
-    auto percent = [&] (const char* id, const char* name, float initial, float min = 0.0f)
+    auto percent = [&] (const char* id, const char* name, float initial, float min = 0.0f, float max = 1.0f)
     {
         group->addChild (std::make_unique<juce::AudioParameterFloat> (
             juce::ParameterID (id, 1), juce::String ("G2 ") + name,
-            juce::NormalisableRange<float> (min, 1.0f), initial, percentAttributes()));
+            juce::NormalisableRange<float> (min, max), initial, percentAttributes()));
     };
     auto choice = [&] (const char* id, const char* name, const juce::StringArray& items, int initial)
     {
@@ -110,8 +110,15 @@ static std::unique_ptr<juce::AudioProcessorParameterGroup> createGlitch2Group (c
 
     note ("g2_retrig_start", "Retrig Initial", glitch2::retrigNotes(), "1/64");
     note ("g2_retrig_end", "Retrig Final", glitch2::retrigNotes(), "1/16");
-    note ("g2_retrig_glide", "Retrig Transition", glitch2::retrigGlide(), "1/4");
-    percent ("g2_retrig_decay", "Retrig Decay", 0.0f);
+    percent ("g2_retrig_glide", "Retrig Glide", 1.0f, 0.0f, 2.0f); // of the region; past 100% it stops short of the final length
+    percent ("g2_retrig_decay", "Retrig Decay", 0.0f, 0.0f, 2.0f); // 100%: silent as the region ends
+    group->addChild (std::make_unique<juce::AudioParameterInt> (
+        juce::ParameterID ("g2_retrig_pitch", 1), "G2 Retrig Pitch", -24, 12, 0,
+        juce::AudioParameterIntAttributes().withLabel ("st").withStringFromValueFunction (
+            [] (int v, int) { return (v > 0 ? "+" : "") + juce::String (v); })));
+    // Linked, the final length is the initial one, so every repeat is alike.
+    group->addChild (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID ("g2_retrig_link", 1), "G2 Retrig Link", false));
 
     const juce::StringArray sliceSizes { "1/4", "1/8", "1/16", "1/32", "1/64", "1/128", "1/256" };
     choice ("g2_shuf_min", "Shuffle Min Slice", sliceSizes, 2);
@@ -160,7 +167,7 @@ static std::unique_ptr<juce::AudioProcessorParameterGroup> createGlitch2Group (c
 const char* const OpenGlitchAudioProcessor::g2Ids[numG2Params] = {
     "g2_tape_down", "g2_tape_up", "g2_tape_mode", "g2_mod_freq", "g2_mod_depth", "g2_mod_osc", "g2_mod_fm",
     "g2_mod_attack", "g2_mod_release", "g2_mod_spread",
-    "g2_retrig_start", "g2_retrig_end", "g2_retrig_glide", "g2_retrig_decay",
+    "g2_retrig_start", "g2_retrig_end", "g2_retrig_glide", "g2_retrig_decay", "g2_retrig_pitch", "g2_retrig_link",
     "g2_shuf_min", "g2_shuf_max", "g2_shuf_feel", "g2_shuf_chance", "g2_shuf_range", "g2_shuf_repeat", "g2_shuf_reverse",
     "g2_rev_time", "g2_rev_a", "g2_rev_b",
     "g2_lofi_freq", "g2_lofi_bits", "g2_lofi_type", "g2_lofi_fm", "g2_lofi_attack", "g2_lofi_release",
@@ -243,8 +250,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::cr
     // Defaults match the Glitch 2 versions where the controls allow, so
     // switching between the two starts from a similar sound.
     auto effects = std::make_unique<juce::AudioProcessorParameterGroup> ("effects", "Effects", "|");
-    effects->addChild (makeInt ("fx_retrigger_rate", "Retrigger Slices", 1, 8, 4, "per step"));
-    effects->addChild (makeFloat ("fx_retrigger_pitch", "Retrigger Pitch", 0.25f, 2.0f, 1.0f, 1.0f, "x"));
     effects->addChild (makeInt ("fx_shuffle_range", "Shuffle Range", 1, 8, 8, "steps"));
     effects->addChild (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID ("fx_rev_left", 1), "Reverse Left",
@@ -356,7 +361,6 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
 
     static const char* const linkedIds[] = {
         "seq_chaos", "seq_length", "seq_swing", "seq_declick", "seq_stepenv", "seq_seed",
-        "fx_retrigger_rate", "fx_retrigger_pitch",
         "fx_shuffle_range", "fx_rev_left", "fx_rev_right",
         "fx_crush_rate", "fx_crush_drive", "fx_gate_rate", "fx_gate_duty",
         "fx_delay_div", "fx_delay_feedback", "fx_stretch_speed",
@@ -381,10 +385,9 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
     static const std::pair<const char*, int> modTargets[] = {
         { "master_lowpass", lfo::filterFreq }, { "master_drive", lfo::drive },
         { "seq_chaos", lfo::chaos },
-        { "fx_retrigger_pitch", lfo::retrigPitch }, { "fx_gate_duty", lfo::gateDuty },
+        { "fx_gate_duty", lfo::gateDuty },
         { "fx_crush_rate", lfo::crushRate },   { "fx_crush_drive", lfo::crushDrive },
         { "fx_delay_feedback", lfo::delayFeedback }, { "fx_stretch_speed", lfo::stretchSpeed },
-        { "fx_retrigger_rate", lfo::retrigRate },
         { "fx_gate_rate", lfo::gateRate },     { "fx_crush_level", lfo::crushBits },
     };
     for (auto& link : paramLinks)
@@ -557,7 +560,7 @@ void OpenGlitchAudioProcessor::randomizeFxKnobs()
     auto rng = makeSeededRng (seedRaw, dicePressCount);
 
     juce::StringArray ids { "fx_mod_sync",
-                            "fx_retrigger_rate", "fx_retrigger_pitch", "fx_shuffle_range",
+                            "fx_shuffle_range",
                             "fx_crush_rate", "fx_crush_drive", "fx_gate_rate", "fx_gate_duty",
                             "fx_delay_div", "fx_delay_feedback", "fx_stretch_speed" };
     static const char* const postIds[] = { "post_mode", "post_freq", "pan", "mix", "gain" };
@@ -569,6 +572,11 @@ void OpenGlitchAudioProcessor::randomizeFxKnobs()
         ids.add (id);
     for (int i = 1; i <= glitch2::maxGateSteps; ++i)
         ids.add ("g2_gate_level_" + juce::String (i));
+    // The Retrigger's link stays as it is, and keeps its two lengths equal.
+    const bool linked = g2Raw[retrigLink]->load() > 0.5f;
+    ids.removeString (g2Ids[retrigLink]);
+    if (linked)
+        ids.removeString (g2Ids[retrigEnd]);
 
     for (const auto& id : ids)
     {
@@ -583,6 +591,8 @@ void OpenGlitchAudioProcessor::randomizeFxKnobs()
             v *= 0.9f; // no endless echoes
         p->setValueNotifyingHost (v);
     }
+    if (linked)
+        apvts.getParameter (g2Ids[retrigEnd])->setValueNotifyingHost (apvts.getParameter (g2Ids[retrigStart])->getValue());
 }
 
 void OpenGlitchAudioProcessor::loadTemplate (int templateIndex)
@@ -1218,9 +1228,14 @@ void OpenGlitchAudioProcessor::updateG2Settings()
     s.modAttack = value (modAttack);
     s.modRelease = value (modRelease);
     s.modSpread = value (modSpread);
-    s.retrigStart = beats (retrigStart, glitch2::retrigNotes());
-    s.retrigEnd = beats (retrigEnd, glitch2::retrigNotes());
-    s.retrigGlide = beats (retrigGlide, glitch2::retrigGlide());
+    // The LFO's Retrig Rate speeds the repeats up or down, by up to double.
+    const double retrigSpeed = lfo::applyMod (lfo::retrigRate, 1.0f, (double) modContrib[lfo::retrigRate]);
+    s.retrigStart = juce::jmin (1.5, beats (retrigStart, glitch2::retrigNotes()) / retrigSpeed);
+    s.retrigEnd = index (retrigLink) == 1 ? s.retrigStart
+                                          : juce::jmin (1.5, beats (retrigEnd, glitch2::retrigNotes()) / retrigSpeed);
+    s.retrigPitch = lfo::applyMod (lfo::retrigPitch, (float) std::exp2 (value (retrigPitch) / 12.0),
+                                   (double) modContrib[lfo::retrigPitch]);
+    s.retrigGlide = value (retrigGlide);
     s.retrigDecay = value (retrigDecay);
     s.shufMin = index (shufMin) + 2; // "1/4" is 2 to the power of 2
     s.shufMax = index (shufMax) + 2;

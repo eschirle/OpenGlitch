@@ -310,6 +310,18 @@ private:
     std::unique_ptr<juce::ParameterAttachment> stepsAttachment;
 };
 
+// A chain link that lights up in the effect's colour while it's on.
+class LinkButton : public juce::Button
+{
+public:
+    LinkButton() : juce::Button ("Link") {}
+    void setColour (juce::Colour c) { colour = c; repaint(); }
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+
+private:
+    juce::Colour colour;
+};
+
 // Bottom panel: swaps to show the knobs of whichever effect was last touched.
 class EffectPanel : public juce::Component
 {
@@ -361,6 +373,13 @@ private:
     juce::TextButton moreButton { "MORE" };
     bool showingMore = false;
     const std::vector<Knob*>& shownKnobs() const;
+
+    // Ties the Retrigger's FINAL length to its INITIAL one. Moving FINAL
+    // on its own breaks the link.
+    LinkButton linkButton;
+    std::unique_ptr<juce::ParameterAttachment> retrigStartAttachment, retrigEndAttachment, retrigLinkAttachment;
+    float retrigStart = 0.0f, retrigEnd = 0.0f;
+    bool retrigLinked = false;
 
     // Grays out knobs that do nothing at another parameter's current value.
     void grayOutUnless (const char* paramID, std::vector<Knob*> dependents, std::function<bool (float)> used);

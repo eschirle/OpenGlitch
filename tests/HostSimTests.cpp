@@ -74,10 +74,10 @@ struct Harness
     // steps counted from 1. setSteps writes a whole pattern at once: written
     // one by one, a Tie set before its trigger would have nothing to continue.
     // Plays the Pd versions of the effects instead of the Glitch 2 ones.
-    // Tapestop and Modulator only have the one version.
+    // The effects before firstWithTwoVersions only have the one version.
     void useOpenGlitch()
     {
-        for (int n = 3; n <= 9; ++n)
+        for (int n = 4; n <= 9; ++n)
             setParam ("fx" + juce::String (n) + "_engine", 1.0f);
     }
 
@@ -1478,15 +1478,83 @@ TEST_CASE ("versions: the A/B switch hides for effects with one version", "[host
     Harness h;
     REQUIRE (h.proc.apvts.getParameter ("fx1_engine") == nullptr);
     REQUIRE (h.proc.apvts.getParameter ("fx2_engine") == nullptr);
+    REQUIRE (h.proc.apvts.getParameter ("fx3_engine") == nullptr);
     EffectPanel panel (h.proc.apvts);
-    for (int effect : { 1, 2, 3, 1, 9 })
+    for (int effect : { 1, 2, 3, 4, 1, 9 })
     {
         INFO ("effect " << effect);
         panel.setEffect (effect);
-        REQUIRE (panel.findChildWithID ("versionGlitch2")->isVisible() == (effect > 2));
-        REQUIRE (panel.findChildWithID ("versionOpenGlitch")->isVisible() == (effect > 2));
+        REQUIRE (panel.findChildWithID ("versionGlitch2")->isVisible() == (effect >= OpenGlitchAudioProcessor::firstWithTwoVersions));
+        REQUIRE (panel.findChildWithID ("versionOpenGlitch")->isVisible() == (effect >= OpenGlitchAudioProcessor::firstWithTwoVersions));
         REQUIRE (panel.findChildWithID ("g2_tape_down")->isVisible() == (effect == 1));
     }
+}
+
+TEST_CASE ("retrigger: the link ties FINAL to INITIAL until FINAL moves", "[host][ui]")
+{
+    Harness h;
+    EffectPanel panel (h.proc.apvts);
+    auto value = [&] (const char* id) { return juce::roundToInt (h.proc.apvts.getRawParameterValue (id)->load()); };
+    auto* link = dynamic_cast<juce::Button*> (panel.findChildWithID ("retrigLink"));
+    REQUIRE (link != nullptr);
+    REQUIRE (link->isVisible());
+    REQUIRE (value ("g2_retrig_link") == 0);
+    const int initial = value ("g2_retrig_start");
+    REQUIRE (value ("g2_retrig_end") != initial);
+    REQUIRE (panel.findChildWithID ("g2_retrig_glide")->isEnabled());
+
+    link->onClick(); // FINAL snaps to INITIAL
+    REQUIRE (link->getToggleState());
+    REQUIRE (value ("g2_retrig_start") == initial);
+    REQUIRE (value ("g2_retrig_end") == initial);
+    REQUIRE_FALSE (panel.findChildWithID ("g2_retrig_glide")->isEnabled());
+
+    h.setParam ("g2_retrig_start", 5.0f); // they move together
+    REQUIRE (value ("g2_retrig_end") == 5);
+    REQUIRE (value ("g2_retrig_link") == 1);
+
+    h.setParam ("seq_seed", 11.0f); // the dice keep the link
+    h.proc.randomizeFxKnobs();
+    REQUIRE (value ("g2_retrig_link") == 1);
+    REQUIRE (value ("g2_retrig_end") == value ("g2_retrig_start"));
+
+    h.setParam ("g2_retrig_start", 5.0f);
+    h.setParam ("g2_retrig_end", 8.0f); // FINAL on its own breaks it
+    REQUIRE (value ("g2_retrig_link") == 0);
+    REQUIRE_FALSE (link->getToggleState());
+    REQUIRE (value ("g2_retrig_start") == 5);
+    REQUIRE (value ("g2_retrig_end") == 8);
+
+    panel.setEffect (1);
+    REQUIRE_FALSE (link->isVisible());
+}
+
+TEST_CASE ("retrigger: linked without an editor, automating INITIAL moves every repeat", "[host]")
+{
+    auto render = [] (bool linked)
+    {
+        Harness h;
+        auto cells = std::vector<int> (16, OpenGlitchAudioProcessor::tieValue);
+        cells[0] = 3;
+        h.proc.setLoopCells (cells);
+        const auto& notes = glitch2::retrigNotes();
+        h.setParam ("g2_retrig_start", (float) glitch2::indexOf (notes, "1/32"));
+        h.setParam ("g2_retrig_end", (float) glitch2::indexOf (notes, linked ? "1/8" : "1/32"));
+        h.setParam ("g2_retrig_link", linked ? 1.0f : 0.0f);
+        h.playhead.playing = true;
+        return h.run (1.5);
+    };
+    REQUIRE (maxDiff (render (true), render (false)) < 1e-6f);
+}
+
+TEST_CASE ("retrigger: GLIDE starts at 100% and goes to 200%", "[host]")
+{
+    Harness h;
+    auto* glide = h.proc.apvts.getParameter ("g2_retrig_glide");
+    REQUIRE (std::abs (h.proc.apvts.getRawParameterValue ("g2_retrig_glide")->load() - 1.0f) < 1e-6f);
+    REQUIRE (glide->getCurrentValueAsText() == "100 %");
+    glide->setValueNotifyingHost (1.0f);
+    REQUIRE (glide->getCurrentValueAsText() == "200 %");
 }
 
 TEST_CASE ("modulator: MORE swaps in the extra knobs and keeps FREQ and FREQ MOD", "[host][ui]")
@@ -1591,7 +1659,7 @@ TEST_CASE ("versions: chaos plays both versions, and the choice is saved", "[hos
     Harness other;
     other.proc.setStateInformation (state.getData(), (int) state.getSize());
     REQUIRE_FALSE (other.proc.usesGlitch2 (4));
-    REQUIRE (other.proc.usesGlitch2 (3));
+    REQUIRE (other.proc.usesGlitch2 (5));
     REQUIRE (std::abs (other.proc.apvts.getRawParameterValue ("g2_retrig_decay")->load() - 0.4f) < 0.001f);
 }
 

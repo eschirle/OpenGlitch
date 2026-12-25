@@ -208,7 +208,6 @@ int main (int argc, char** argv)
 
     const Scene scenes[] = {
         { "demo", [] { return renderFree ({}, 4.0); } },
-        { "fx3_retrigger", solo (3.0f) },
         { "fx4_shuffler", solo (4.0f) },
         { "fx5_reverser", solo (5.0f) },
         { "fx6_crusher", solo (6.0f) },
@@ -216,8 +215,6 @@ int main (int argc, char** argv)
         { "fx8_delay", solo (8.0f) },
         { "fx9_stretcher", solo (9.0f) },
         // Scenes exercising the 1.0 parity fixes:
-        { "retrig_pitch2_rate1", solo (3.0f, [] (HeavyHarness& h)
-              { h.set ("fx_retrigger_rate", 1.0f); h.set ("fx_retrigger_pitch", 2.0f); }) },
         { "crush_bits2", solo (6.0f, [] (HeavyHarness& h)
               { h.set ("fx_crush_level", 2.0f); h.set ("fx_crush_drive", 1.0f); }) },
         { "reverser_lr_split", solo (5.0f, [] (HeavyHarness& h)

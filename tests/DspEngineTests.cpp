@@ -297,41 +297,9 @@ TEST_CASE ("master: drive mix, resonance and filter mix are live", "[dsp][master
     REQUIRE (rms (hpBypassed) > rms (clean) * 0.8f);
 }
 
-TEST_CASE ("retrigger: pitch 2 actually pitches the first slice", "[dsp][fx]")
+TEST_CASE ("effects 1 to 3: the patch plays them dry, as JUCE plays the effects", "[dsp][fx]")
 {
-    // rate 1 = one slice per step, so before the negative-delay fix the whole
-    // step degenerated to live input whenever pitch > 1.
-    auto zeroCrossings = [] (const std::vector<float>& v)
-    {
-        int n = 0;
-        for (size_t i = 2; i < v.size(); i += 2)
-            if ((v[i - 2] < 0.0f) != (v[i] < 0.0f))
-                ++n;
-        return n;
-    };
-
-    auto runPitched = [] (float pitch)
-    {
-        HeavyHarness h;
-        h.set ("host_playing", 1.0f);
-        h.setAllSteps (3.0f);
-        h.set ("fx_retrigger_rate", 1.0f);
-        h.set ("fx_retrigger_pitch", pitch);
-        h.run (0.5);
-        return h.run (1.0);
-    };
-
-    auto normal = runPitched (1.0f);
-    auto pitched = runPitched (2.0f);
-    REQUIRE (allFinite (pitched));
-    const float ratio = (float) zeroCrossings (pitched) / (float) zeroCrossings (normal);
-    REQUIRE (ratio > 1.6f);
-    REQUIRE (ratio < 2.4f);
-}
-
-TEST_CASE ("tapestop and modulator: the patch plays them dry, as JUCE plays the effects", "[dsp][fx]")
-{
-    for (float effect : { 1.0f, 2.0f })
+    for (float effect : { 1.0f, 2.0f, 3.0f })
     {
         HeavyHarness dry, wet;
         dry.setAllSteps (0.0f);
