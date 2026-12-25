@@ -16,14 +16,14 @@
 // from there into the effect over 1 ms, and back again at the end. Like the
 // original, every effect starts from a clean state at its trigger: it only
 // knows the audio since the region began (so a region shorter than, say, the
-// delay time plays no echo). The Retrigger and Shuffler, which differ from the
-// original, also use what played before the region.
+// delay time plays no echo). The Retrigger, Shuffler and Reverser, which differ
+// from the original, also use what played before the region.
 namespace glitch2
 {
 constexpr double pi = 3.14159265358979323846;
 constexpr double tapeSeconds = 15.0; // recording length: the longest TapeStop / Stretcher region
 constexpr double retrigLookback = 4.6; // seconds: the longest repeat, 1/4D, at 20 BPM
-constexpr double historySeconds = 10.0; // how far back the Shuffler can reach at slow tempos
+constexpr double historySeconds = 30.1; // twice the longest Reverser region
 
 // --- note lengths -----------------------------------------------------------
 // Time settings are picked from lists. beats is in quarter notes; negative
@@ -91,7 +91,8 @@ struct Settings
     // 4 Shuffler
     double shufSize = 0.25, shufRange = 2.0, shufReverse = 0.0; // slice length and reach in beats, chance
     // 5 Reverser
-    double revTime = -0.5, revA = 0.0, revB = 1.0;
+    double revLength = -1.0; // beats (see Note)
+    bool revBounce = false;
     // 6 Crusher (Lofi)
     double lofiFreq = 11025.0, lofiBits = 8.0, lofiFm = 0.0, lofiAttack = 2.5, lofiRelease = 25.0;
     bool lofiUnsigned = false;
@@ -289,8 +290,7 @@ public:
         numBefore = 0;
         glide = 0.0;
         level = 1.0;
-        revPos = 0;
-        revBack = false;
+        turnAt = 0;
         holdPhase = 0.0;
         held = {};
         gateIndex = -1;
@@ -353,7 +353,7 @@ public:
             case 2: wet = modulator (in, s); break;
             case 3: wet = retrigger (in, s, curve); break;
             case 4: wet = shuffler (history, s, curve, rng); break;
-            case 5: wet = reverser (in, s); break;
+            case 5: wet = reverser (history, s, curve); break;
             case 6: wet = lofi (in, s); break;
             case 7: wet = gater (in, s, curve); break;
             case 8: wet = delay (in, s); break;
@@ -495,7 +495,8 @@ private:
     // Starts the next slice: one of those within reach, the live one included,
     // all equally likely. Positions count samples from the trigger, so audio
     // from before the region is negative.
-    void pickSlice (const History& history, const Settings& s, Random& rng) noexcept
+    struct Jump { int to, direction; };
+    Jump pickSlice (const History& history, const Settings& s, Random& rng) noexcept
     {
         const double length = std::max (sr * 0.002, s.shufSize * beat);
         const double known = (double) (history.heard - 1);
@@ -509,32 +510,33 @@ private:
         const double pick = rng.next();
         const int ago = backwards ? 1 + std::min (choices - 1, (int) (pick * choices))
                                   : std::min (choices, (int) (pick * (choices + 1)));
-        tail = written - (int) std::lround (backwards ? length * (ago - 1) + 1.0 : length * ago);
-        tailDir = backwards ? -1 : 1;
         sliceLeft += length;
+        return { written - (int) std::lround (backwards ? length * (ago - 1) + 1.0 : length * ago), backwards ? -1 : 1 };
     }
-    // At each boundary, jump to another slice.
-    Frame shuffler (const History& history, const Settings& s, const SCurve& curve, Random& rng) noexcept
+    // Moves the playhead, crossfading from where it was. at (i) reads the input
+    // at position i.
+    template <typename Read>
+    void jump (Jump j, Read&& at) noexcept
     {
-        if (sliceLeft <= 0.0)
+        if (sliceFade > 0) // very short slices: the last jump ends here
         {
-            if (sliceFade > 0) // very short slices: the last jump ends here
-            {
-                head = tail;
-                headDir = tailDir;
-            }
-            pickSlice (history, s, rng);
-            // Bigger jumps in the waveform get longer crossfades, 0.25 to 2 ms.
-            const double jump = std::abs (history.back (written - head).l - history.back (written - tail).l) * 0.25;
-            const double shape = (std::pow (16.0, std::pow (jump, 0.1)) - 1.0) / 15.0;
-            sliceFadeLength = sliceFade = std::max (1, (int) std::lround (sr * (0.00025 + 0.00175 * (jump > 0.0 ? shape : 0.0))));
+            head = tail;
+            headDir = tailDir;
         }
-        sliceLeft -= 1.0;
-
-        Frame out = history.back (written - head);
+        tail = j.to;
+        tailDir = j.direction;
+        // Bigger jumps in the waveform get longer crossfades, 0.25 to 2 ms.
+        const double size = std::abs (at (head).l - at (tail).l) * 0.25;
+        const double shape = (std::pow (16.0, std::pow (size, 0.1)) - 1.0) / 15.0;
+        sliceFadeLength = sliceFade = std::max (1, (int) std::lround (sr * (0.00025 + 0.00175 * (size > 0.0 ? shape : 0.0))));
+    }
+    template <typename Read>
+    Frame playhead (Read&& at, const SCurve& curve) noexcept
+    {
+        Frame out = at (head);
         if (sliceFade > 0)
         {
-            out = blend (out, history.back (written - tail), curve ((double) (sliceFadeLength - sliceFade) / sliceFadeLength));
+            out = blend (out, at (tail), curve ((double) (sliceFadeLength - sliceFade) / sliceFadeLength));
             tail += tailDir;
             head += headDir;
             if (--sliceFade == 0)
@@ -549,26 +551,46 @@ private:
         return out;
     }
 
-    // Out and back between two points of the recording.
-    Frame reverser (Frame in, const Settings& s) noexcept
+    // At each boundary, jump to another slice.
+    Frame shuffler (const History& history, const Settings& s, const SCurve& curve, Random& rng) noexcept
     {
-        record (in);
-        const double time = std::min (samplesFor (s.revTime), capacity - 1.0);
-        const int a = (int) (time * std::min (s.revA, s.revB));
-        const int b = (int) (time * std::max (s.revA, s.revB));
-        const Frame out = read (revPos);
-        if (! revBack)
+        auto at = [&] (int i) { return history.back (written - i); };
+        if (sliceLeft <= 0.0)
+            jump (pickSlice (history, s, rng), at);
+        sliceLeft -= 1.0;
+        return playhead (at, curve);
+    }
+
+    // Plays what came just before, backwards. Every LENGTH it starts again
+    // from the present. With BOUNCE it goes back for half of LENGTH, returns
+    // forwards for the other half, and keeps to the audio before the region.
+    Frame reverser (const History& history, const Settings& s, const SCurve& curve) noexcept
+    {
+        // Before playback started there was silence.
+        const auto known = (double) std::min (history.heard - 1, (long long) history.ring[0].size() - 1);
+        auto at = [&] (int i)
         {
-            if (revPos < b)
-                revPos = std::min (revPos + 1, written);
+            const Frame f = history.back (written - i);
+            const double g = std::clamp ((known - (written - i)) / (sr * 0.002), 0.0, 1.0);
+            return Frame { f.l * g, f.r * g };
+        };
+        if (sliceLeft <= 0.0)
+        {
+            const double length = std::max (sr * 0.002, samplesFor (s.revLength));
+            sliceLeft += length;
+            turnAt = s.revBounce ? std::max (1, (int) std::lround (length * 0.5)) : 0;
+            if (written == 0 || (s.revBounce && sliceFade == 0 && headDir > 0)) // nothing to skip over
+            {
+                head = -1;
+                headDir = -1;
+            }
             else
-                revBack = true;
+                jump ({ s.revBounce ? -1 : written - 1, -1 }, at);
         }
-        else if (revPos > a)
-            --revPos;
-        else
-            revBack = false;
-        return out;
+        else if (turnAt > 0 && --turnAt == 0)
+            (sliceFade > 0 ? tailDir : headDir) = 1;
+        sliceLeft -= 1.0;
+        return playhead (at, curve);
     }
 
     Frame lofi (Frame in, const Settings& s) noexcept
@@ -714,7 +736,7 @@ private:
     double loopStart = 0.0, loopRate = 1.0, tailStart = 0.0, tailRate = 1.0;
     double sliceLeft = 0.0;                                 // shuffler
     int head = 0, tail = 0, headDir = 1, tailDir = 1, sliceFade = 0, sliceFadeLength = 0;
-    int revPos = 0; bool revBack = false;                   // reverser
+    int turnAt = 0;                                         // reverser, which shares the shuffler's playheads
     double holdPhase = 0.0; Frame held;                     // lofi
     int gateIndex = -1, gatePos = 0, gateFade = 0; double gateFrom = 1.0, gateTo = 1.0; // gater
     double delayTarget[2] = {}, delayNow[2] = {}, delayCoeff = 0.001;

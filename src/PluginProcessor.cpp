@@ -124,11 +124,9 @@ static std::unique_ptr<juce::AudioProcessorParameterGroup> createGlitch2Group (c
     group->addChild (makeInt ("g2_shuf_range", "G2 Shuffle Range", 1, 8, 2, "beats"));
     percent ("g2_shuf_reverse", "Shuffle Reverse", 0.0f);
 
-    // Glitch 2 itself: 1/32, which is half of a 1/16 region. Half the region
-    // is the same thing there, and still sounds like a reverse on longer ones.
-    note ("g2_rev_time", "Reverse Time", glitch2::reverseNotes(), "1/2 region");
-    percent ("g2_rev_a", "Reverse Point A", 0.0f);
-    percent ("g2_rev_b", "Reverse Point B", 1.0f);
+    note ("g2_rev_length", "Reverse Length", glitch2::reverseNotes(), "Region");
+    group->addChild (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID ("g2_rev_bounce", 1), "G2 Reverse Bounce", false));
 
     number ("g2_lofi_freq", "Lofi Frequency", 1.0f, 22050.0f, 11025.0f, 2500.0f, "Hz", 0);
     number ("g2_lofi_bits", "Lofi Bits", 1.0f, 13.0f, 8.0f, 0.0f, "bits", 1);
@@ -164,7 +162,7 @@ const char* const OpenGlitchAudioProcessor::g2Ids[numG2Params] = {
     "g2_mod_attack", "g2_mod_release", "g2_mod_spread",
     "g2_retrig_start", "g2_retrig_end", "g2_retrig_glide", "g2_retrig_decay", "g2_retrig_pitch", "g2_retrig_link",
     "g2_shuf_size", "g2_shuf_range", "g2_shuf_reverse",
-    "g2_rev_time", "g2_rev_a", "g2_rev_b",
+    "g2_rev_length", "g2_rev_bounce",
     "g2_lofi_freq", "g2_lofi_bits", "g2_lofi_type", "g2_lofi_fm", "g2_lofi_attack", "g2_lofi_release",
     "g2_gate_smooth", "g2_gate_step", "g2_gate_steps",
     "g2_delay_time", "g2_delay_slew", "g2_delay_feedback", "g2_delay_send", "g2_delay_return", "g2_delay_spread",
@@ -245,12 +243,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::cr
     // Defaults match the Glitch 2 versions where the controls allow, so
     // switching between the two starts from a similar sound.
     auto effects = std::make_unique<juce::AudioProcessorParameterGroup> ("effects", "Effects", "|");
-    effects->addChild (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("fx_rev_left", 1), "Reverse Left",
-        juce::NormalisableRange<float> (0.0f, 1.0f), 1.0f, percentAttributes()));
-    effects->addChild (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("fx_rev_right", 1), "Reverse Right",
-        juce::NormalisableRange<float> (0.0f, 1.0f), 1.0f, percentAttributes()));
     effects->addChild (makeHz ("fx_crush_rate", "Crush Rate", 200.0f, 20000.0f, 11025.0f, 2500.0f));
     effects->addChild (makeFloat ("fx_crush_drive", "Crush Drive", 1.0f, 10.0f, 1.0f, 0.0f, "x"));
     effects->addChild (makeInt ("fx_crush_bits", "Crush Bits", 1, 16, 8, "bits"));
@@ -355,7 +347,6 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
 
     static const char* const linkedIds[] = {
         "seq_chaos", "seq_length", "seq_swing", "seq_declick", "seq_stepenv", "seq_seed",
-        "fx_rev_left", "fx_rev_right",
         "fx_crush_rate", "fx_crush_drive", "fx_gate_rate", "fx_gate_duty",
         "fx_delay_div", "fx_delay_feedback", "fx_stretch_speed",
         "master_drive", "master_drive_mix", "master_lowpass", "master_filter_type",
@@ -1233,9 +1224,8 @@ void OpenGlitchAudioProcessor::updateG2Settings()
     s.shufSize = beats (shufSize, glitch2::stepNotes());
     s.shufRange = value (shufRange);
     s.shufReverse = value (shufReverse);
-    s.revTime = beats (revTime, glitch2::reverseNotes());
-    s.revA = value (revA);
-    s.revB = value (revB);
+    s.revLength = beats (revLength, glitch2::reverseNotes());
+    s.revBounce = index (revBounce) == 1;
     s.lofiFreq = modulated (lofiFreq, lfo::crushRate, 1.0, 22050.0);
     s.lofiBits = modulated (lofiBits, lfo::crushBits, 1.0, 13.0);
     s.lofiUnsigned = index (lofiType) == 1;
@@ -1275,10 +1265,10 @@ void OpenGlitchAudioProcessor::updateG2Settings()
 
 std::int32_t OpenGlitchAudioProcessor::regionLimit (int effect, double bpm) const noexcept
 {
-    // Glitch 2's tape is as long as its recording; its other effects reuse
-    // what they have, however long the region.
+    // Glitch 2's tape is as long as its recording, and the Reverser reads back
+    // twice its region; the other effects reuse what they have.
     if (usesGlitch2 (effect))
-        return effect == 1 || effect == 9
+        return effect == 1 || effect == 5 || effect == 9
             ? (std::int32_t) (glitch2::tapeSeconds * 1000.0 / (15000.0 / juce::jmax (1.0, bpm)) * glitch::ticksPerSixteenth)
             : 0;
     return glitch::maxRegionTicks (effect, bpm, (double) stretchSpeedRaw->load (std::memory_order_relaxed));

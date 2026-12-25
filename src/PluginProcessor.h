@@ -69,11 +69,11 @@ public:
     float getOutputPeak (int index) const noexcept { return outputPeaks[(size_t) index & 255]; }
     int getOutputPeakIndex() const noexcept { return outputPeakIndex.load (std::memory_order_relaxed); }
 
-    // Effects from Reverser (5) on come in two versions for A/B comparison,
+    // Effects from Crusher (6) on come in two versions for A/B comparison,
     // picked by their "fxN_engine" parameter: the Pd one, or the Glitch 2 one
     // (the default; see Glitch2Engine.h). Switching while the effect plays
-    // restarts it. The first four only have the C++ version.
-    static constexpr int firstWithTwoVersions = 5;
+    // restarts it. The first five only have the C++ version.
+    static constexpr int firstWithTwoVersions = 6;
     bool usesGlitch2 (int effect) const noexcept
     {
         if (effect < firstWithTwoVersions)
@@ -286,7 +286,7 @@ private:
     enum G2Param { tapeDown, tapeUp, tapeMode, modFreq, modDepth, modOsc, modFm, modAttack, modRelease, modSpread,
                    retrigStart, retrigEnd, retrigGlide, retrigDecay, retrigPitch, retrigLink,
                    shufSize, shufRange, shufReverse,
-                   revTime, revA, revB, lofiFreq, lofiBits, lofiType, lofiFm, lofiAttack, lofiRelease,
+                   revLength, revBounce, lofiFreq, lofiBits, lofiType, lofiFm, lofiAttack, lofiRelease,
                    gateSmooth, gateStep, gateSteps, delayTime, delaySlew, delayFeedback, delaySend, delayReturn, delaySpread,
                    strSpeed, strGrain, strSmooth, strJitter, strGm, strAttack, strRelease, numG2Params };
     static const char* const g2Ids[numG2Params];

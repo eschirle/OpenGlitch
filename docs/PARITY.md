@@ -43,7 +43,7 @@ not in 1.0.
 | 3 Retrigger | Pitch | `g2_retrig_pitch` (works across the full range, incl. pitch-up) | Implemented |
 | 3 Retrigger | Length / S.Change | — | Deferred |
 | 4 Shuffler | Minimum / Maximum | `g2_shuf_size`, `g2_shuf_range`, `g2_shuf_reverse` | Adapted — one slice length, range in beats |
-| 5 Reverser | Left / Right | `fx_rev_left` / `fx_rev_right` | Implemented — per-channel reverse amounts (defaults 100%/100%) |
+| 5 Reverser | Left / Right | `g2_rev_length`, `g2_rev_bounce` | Adapted — no per-channel amounts; bounce is an addition |
 | 5 Reverser | Ping Pong mode | — | Deferred |
 | 6 Crusher | Amount (bits) | `fx_crush_bits` (1–16, LFO-modulatable) | Implemented |
 | 6 Crusher | Quantise | `fx_crush_rate` (sample-rate decimation) | Adapted |

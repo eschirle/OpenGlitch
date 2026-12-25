@@ -894,11 +894,13 @@ TEST_CASE ("timeline gestures snap to the chosen grid and stop at effect limits"
     REQUIRE (h.proc.getSongRegions().back() == glitch::Region { 8 * T16, 2 * T16, 7, false });
 
     // The reverser can't be stretched past what it can play back (at 120 BPM
-    // 4.95 s = 39.6 16ths).
-    REQUIRE (h.proc.getMaxRegionTicks (5) == 0); // Glitch 2's has no limit
-    h.useOpenGlitch();
+    // 15 s = 120 16ths).
     const auto most = h.proc.getMaxRegionTicks (5);
-    REQUIRE (most == (std::int32_t) (4950.0 / 125.0 * T16));
+    REQUIRE (most == 120 * T16);
+    REQUIRE (h.proc.getMaxRegionTicks (7) == 0);
+    h.useOpenGlitch();
+    REQUIRE (h.proc.getMaxRegionTicks (5) == most); // it has the one version
+    REQUIRE (h.proc.getMaxRegionTicks (9) == (std::int32_t) (9900.0 / 0.75 / 125.0 * T16));
     view.drawRegion (5, 64 * T16, 65 * T16);
     view.resizeRegion (64 * T16, 64 * T16, 200 * T16);
     REQUIRE (h.proc.getSongRegions().back().length == most);
@@ -1480,8 +1482,9 @@ TEST_CASE ("versions: the A/B switch hides for effects with one version", "[host
     REQUIRE (h.proc.apvts.getParameter ("fx2_engine") == nullptr);
     REQUIRE (h.proc.apvts.getParameter ("fx3_engine") == nullptr);
     REQUIRE (h.proc.apvts.getParameter ("fx4_engine") == nullptr);
+    REQUIRE (h.proc.apvts.getParameter ("fx5_engine") == nullptr);
     EffectPanel panel (h.proc.apvts);
-    for (int effect : { 1, 2, 3, 4, 5, 1, 9 })
+    for (int effect : { 1, 2, 3, 4, 5, 6, 1, 9 })
     {
         INFO ("effect " << effect);
         panel.setEffect (effect);
@@ -1501,6 +1504,21 @@ TEST_CASE ("shuffler: playback starting on it doesn't replay the last take", "[h
     std::vector<float> in;
     const auto first = h.run (0.1, &in); // inside the first 1/16
     REQUIRE (maxDiff (first, in) < 0.02f);
+}
+
+TEST_CASE ("reverser: BOUNCE is off to begin with, and the button turns it on", "[host][ui]")
+{
+    Harness h;
+    EffectPanel panel (h.proc.apvts);
+    auto* bounce = dynamic_cast<juce::Button*> (panel.findChildWithID ("revBounce"));
+    REQUIRE (bounce != nullptr);
+    panel.setEffect (4);
+    REQUIRE_FALSE (bounce->isVisible());
+    panel.setEffect (5);
+    REQUIRE (bounce->isVisible());
+    REQUIRE_FALSE (bounce->getToggleState());
+    bounce->setToggleState (true, juce::sendNotificationSync);
+    REQUIRE (h.proc.apvts.getRawParameterValue ("g2_rev_bounce")->load() > 0.5f);
 }
 
 TEST_CASE ("retrigger: the link ties FINAL to INITIAL until FINAL moves", "[host][ui]")
@@ -1672,7 +1690,7 @@ TEST_CASE ("versions: chaos plays both versions, and the choice is saved", "[hos
     Harness other;
     other.proc.setStateInformation (state.getData(), (int) state.getSize());
     REQUIRE_FALSE (other.proc.usesGlitch2 (9));
-    REQUIRE (other.proc.usesGlitch2 (5));
+    REQUIRE (other.proc.usesGlitch2 (6));
     REQUIRE (std::abs (other.proc.apvts.getRawParameterValue ("g2_retrig_decay")->load() - 0.4f) < 0.001f);
 }
 

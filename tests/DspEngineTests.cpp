@@ -297,9 +297,9 @@ TEST_CASE ("master: drive mix, resonance and filter mix are live", "[dsp][master
     REQUIRE (rms (hpBypassed) > rms (clean) * 0.8f);
 }
 
-TEST_CASE ("effects 1 to 4: the patch plays them dry, as JUCE plays the effects", "[dsp][fx]")
+TEST_CASE ("effects 1 to 5: the patch plays them dry, as JUCE plays the effects", "[dsp][fx]")
 {
-    for (float effect : { 1.0f, 2.0f, 3.0f, 4.0f })
+    for (float effect : { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f })
     {
         HeavyHarness dry, wet;
         dry.setAllSteps (0.0f);
@@ -493,29 +493,6 @@ TEST_CASE ("gates: equal-power crossfade between correlated steps", "[dsp][fx]")
     REQUIRE (worstBump > 0.58f);  // sqrt fades: ~0.707 peak on a 0.5 input
     REQUIRE (worstBump < 0.75f);  // and bounded, no runaway
     REQUIRE (steadyPeak < 0.56f); // steady-state stays unity
-}
-
-TEST_CASE ("reverser: per-channel amounts", "[dsp][fx]")
-{
-    auto channelDiff = [] (const std::vector<float>& a, const std::vector<float>& b, int ch)
-    {
-        float m = 0;
-        for (size_t i = (size_t) ch; i < std::min (a.size(), b.size()); i += 2)
-            m = std::max (m, std::fabs (a[i] - b[i]));
-        return m;
-    };
-
-    HeavyHarness h;
-    h.set ("host_playing", 1.0f);
-    h.setAllSteps (5.0f);
-    h.set ("fx_rev_left", 1.0f);
-    h.set ("fx_rev_right", 0.0f);
-    h.run (0.5);
-    std::vector<float> in;
-    auto out = h.run (1.0, &in);
-    REQUIRE (allFinite (out));
-    REQUIRE (channelDiff (out, in, 1) < 0.05f); // right at 0% plays forward
-    REQUIRE (channelDiff (out, in, 0) > 0.05f); // left at 100% still reverses
 }
 
 TEST_CASE ("stretcher: consecutive steps scrub instead of click", "[dsp][fx]")

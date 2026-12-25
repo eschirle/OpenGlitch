@@ -374,6 +374,10 @@ private:
     bool showingMore = false;
     const std::vector<Knob*>& shownKnobs() const;
 
+    // The Reverser's there-and-back switch.
+    juce::TextButton bounceButton { "BOUNCE" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bounceAttachment;
+
     // Ties the Retrigger's FINAL length to its INITIAL one. Moving FINAL
     // on its own breaks the link.
     LinkButton linkButton;

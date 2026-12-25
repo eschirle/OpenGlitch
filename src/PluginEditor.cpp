@@ -59,8 +59,8 @@ static const char* effectBlurb (int effectIndex)
         case 1: return "Slows the tape to a stop, like pulling the plug on a turntable.";
         case 2: return "Ring modulator: slow frequencies pulse, fast ones turn drums into robot bells.";
         case 3: return "Repeats the start of the region. Glide the length or shift the pitch for stutters.";
-        case 4: return "Plays recent slices in a random order. Now and then the original comes up too.";
-        case 5: return "Plays the last moments backwards. Split LEFT and RIGHT for ping-pong reversals.";
+        case 4: return "Plays recent slices in a random order.";
+        case 5: return "Plays the audio from just before the region backwards.";
         case 6: return "Decimates the sample rate and bit depth, then drives the wreckage into a hard clip.";
         case 7: return "Chops the step into rhythmic slices. Duty sets the size of the holes.";
         case 8: return "Tempo-synced echo with damped feedback. Time is measured in steps.";
@@ -73,7 +73,6 @@ static const char* glitch2Blurb (int effectIndex)
 {
     switch (effectIndex)
     {
-        case 5: return "Plays forwards to point B, then back to A, over and over. Time sets the distance.";
         case 6: return "Lo-fi sampler: lower sample rate and bit depth. FM lets the input level push the rate.";
         case 7: return "Steps through the levels you draw, gliding between them.";
         case 8: return "Echoes with a gliding time. They stop with the region, so it needs one longer than TIME.";
@@ -2223,10 +2222,6 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     blurb.setColour (juce::Label::textColourId, textDim);
     addAndMakeVisible (blurb);
 
-    knobsForEffect[5] = { addKnob (state, "fx_rev_left", "LEFT",
-                                   "How much of the left channel plays reversed."),
-                          addKnob (state, "fx_rev_right", "RIGHT",
-                                   "How much of the right channel plays reversed. Split them for ping-pong reversals.") };
     knobsForEffect[6] = { addKnob (state, "fx_crush_rate", "RATE",
                                    "Sample-rate decimation target."),
                           addKnob (state, "fx_crush_drive", "DRIVE",
@@ -2299,9 +2294,16 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     knobsForGlitch2[4] = { knob ("g2_shuf_size", "SIZE", "Length of each slice."),
                            knob ("g2_shuf_range", "RANGE", "How far back slices may come from, in beats. That can be before the region."),
                            knob ("g2_shuf_reverse", "REVERSE", "Chance that a slice plays backwards.") };
-    knobsForGlitch2[5] = { knob ("g2_rev_time", "TIME", "Distance played before turning round. 1/2 region plays the first half, then plays it back in reverse."),
-                           knob ("g2_rev_a", "POINT A", "Where the backward pass turns round, as a share of TIME."),
-                           knob ("g2_rev_b", "POINT B", "Where the forward pass turns round, as a share of TIME.") };
+    knobsForGlitch2[5] = { knob ("g2_rev_length", "LENGTH", "How much is reversed at a time. Region is one reverse across the whole region.") };
+    bounceButton.setComponentID ("revBounce");
+    bounceButton.setTooltip ("Goes back for half of LENGTH, then forwards again for the other half.");
+    bounceButton.setClickingTogglesState (true);
+    bounceButton.setColour (juce::TextButton::buttonColourId, cellOff);
+    bounceButton.setColour (juce::TextButton::buttonOnColourId, glitch::effectColour (5));
+    bounceButton.setColour (juce::TextButton::textColourOffId, textDim);
+    bounceButton.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
+    addChildComponent (bounceButton);
+    bounceAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, "g2_rev_bounce", bounceButton);
     knobsForGlitch2[6] = { knob ("g2_lofi_freq", "FREQ", "Sample rate, with no smoothing or anti-aliasing."),
                            knob ("g2_lofi_bits", "BITS", "Bit depth. 13 leaves it alone."),
                            knob ("g2_lofi_fm", "FM", "How far the input level pushes FREQ up or down."),
@@ -2498,6 +2500,7 @@ void EffectPanel::showVersion (bool isGlitch2)
     gateSteps.setVisible (isGlitch2 && currentEffect == 7);
     linkButton.setColour (colour);
     linkButton.setVisible (isGlitch2 && currentEffect == 3);
+    bounceButton.setVisible (isGlitch2 && currentEffect == 5);
     moreButton.setVisible (isGlitch2 && ! moreKnobs[(size_t) currentEffect].empty());
     moreButton.setButtonText (showingMore ? "BACK" : "MORE");
     moreButton.setTooltip (showingMore ? "Back to the main controls." : "Shows this effect's other controls.");
@@ -2589,6 +2592,7 @@ void EffectPanel::resized()
             x += 24;
         }
     }
+    bounceButton.setBounds (x + 8, top + 38, 78, 24);
     if (selector != nullptr)
     {
         selector->nameLabel.setBounds (x + 2, top, 78, 14);

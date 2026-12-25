@@ -163,14 +163,76 @@ TEST_CASE ("glitch2: retrigger pitch changes the speed of every repeat, not its 
     }
 }
 
-TEST_CASE ("glitch2: reverser plays half the region forwards, then back", "[glitch2]")
+TEST_CASE ("glitch2: reverser plays what came before the region backwards, once", "[glitch2]")
 {
     Rig rig;
-    rig.engine->trigger (5, 4 * sixteenth, 0);
-    const auto out = rig.run (24000, ramp);
-    REQUIRE (std::abs (timeOf (out[0][6000]) - 6000.0) < 3.0);
-    REQUIRE (std::abs (timeOf (out[0][18000]) - 6000.0) < 3.0);
-    REQUIRE (std::abs (timeOf (out[0][23900]) - 100.0) < 3.0);
+    rig.engine->trigger (5, 4 * sixteenth, 48000);
+    const auto out = rig.run (72000, ramp);
+    for (int i = 48100; i < 72000; ++i)
+        REQUIRE (std::abs (timeOf (out[0][(size_t) i]) - (47999 - (i - 48000))) < 0.01);
+}
+
+TEST_CASE ("glitch2: reverser starts again from the present every LENGTH", "[glitch2]")
+{
+    Rig rig;
+    rig.settings.revLength = 0.25;
+    rig.engine->trigger (5, 4 * sixteenth, 48000);
+    const auto out = rig.run (72000, ramp);
+    for (int i = 48100; i < 72000; ++i)
+        if ((i % 6000) > 100) // past the crossfade
+            REQUIRE (std::abs (timeOf (out[0][(size_t) i]) - (i - i % 6000 - 1 - i % 6000)) < 0.01);
+}
+
+TEST_CASE ("glitch2: reverser's bounce goes back and returns over the same audio", "[glitch2]")
+{
+    for (double length : { -1.0, 0.25 })
+    {
+        INFO ("length " << length);
+        const int trip = length < 0.0 ? 24000 : 6000;
+        Rig rig;
+        rig.settings.revLength = length;
+        rig.settings.revBounce = true;
+        rig.engine->trigger (5, 4 * sixteenth, 48000);
+        const auto out = rig.run (72000, ramp);
+        for (int i = 48100; i < 72000; ++i)
+        {
+            const int j = i % trip, back = std::min (j, trip - j);
+            REQUIRE (std::abs (timeOf (out[0][(size_t) i]) - (47999 - back)) < 2.0);
+        }
+    }
+}
+
+TEST_CASE ("glitch2: reverser plays silence from before playback started", "[glitch2]")
+{
+    Rig rig;
+    rig.run (48000, full);
+    rig.engine->forget(); // playback starts
+    rig.engine->trigger (5, 4 * sixteenth, 0);      // nothing before it
+    rig.engine->trigger (0, 0.0, 24000);
+    rig.engine->trigger (5, 8 * sixteenth, 24000);  // half as much as it needs
+    const auto out = rig.run (72000, full);
+    for (int i = 100; i < 23990; ++i)
+        REQUIRE (std::abs (out[0][(size_t) i]) < 1e-6f);
+    for (int i = 24100; i < 47800; ++i)
+        REQUIRE (std::abs (out[0][(size_t) i] - 0.5f) < 1e-6f);
+    for (int i = 48010; i < 71900; ++i)
+        REQUIRE (std::abs (out[0][(size_t) i]) < 1e-6f);
+}
+
+TEST_CASE ("glitch2: reverser doesn't click", "[glitch2]")
+{
+    for (double length : { -1.0, 0.25, 4.0 / 256.0 })
+        for (bool bounce : { false, true })
+        {
+            INFO ("length " << length << " bounce " << bounce);
+            Rig rig;
+            rig.settings.revLength = length;
+            rig.settings.revBounce = bounce;
+            for (int k = 0; k < 4; ++k) // back to back, off the tone's period
+                rig.engine->trigger (5, 11003.0, 30011 + k * 11003);
+            rig.engine->trigger (0, 0.0, 30011 + 4 * 11003);
+            REQUIRE (largestStep (rig.run (90000, tone)[0], 0, 90000) < 0.06f);
+        }
 }
 
 TEST_CASE ("glitch2: stretcher slows time and keeps the pitch", "[glitch2]")
@@ -387,13 +449,12 @@ TEST_CASE ("glitch2: extreme settings stay finite at every sample rate", "[glitc
                 s.modOsc = s.modSpread = s.shufReverse = s.gateSmooth = s.strSmooth = s.strJitter = e;
                 s.retrigPitch = e > 0 ? 2.0 : 0.25;
                 s.retrigGlide = 2.0 * e;
-                s.retrigStart = s.retrigEnd = s.gateStep = s.delayTime = s.revTime = e > 0 ? 1.5 : 4.0 / 384.0;
+                s.retrigStart = s.retrigEnd = s.gateStep = s.delayTime = s.revLength = e > 0 ? 1.5 : 4.0 / 384.0;
                 s.shufSize = e > 0 ? 1.5 : 4.0 / 384.0;
                 s.shufRange = e > 0 ? 8.0 : 1.0;
                 s.lofiBits = 1.0 + 12.0 * e;
                 s.lofiUnsigned = extreme == 0;
-                s.revA = 1.0 - e;
-                s.revB = e;
+                s.revBounce = extreme == 0;
                 s.delayFeedback = s.delaySend = s.delaySlew = e;
                 s.delaySpread = e * 2.0 - 1.0;
                 s.strSpeed = e;

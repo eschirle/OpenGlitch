@@ -40,7 +40,7 @@ and wrapped in [JUCE 8](https://github.com/juce-framework/JUCE).
   wrap around the loop end
 - Two versions of most effects, switchable for A/B comparison: OpenGlitch's
   own, and one that follows how Glitch 2 does it, with its own controls.
-  Tape stop, modulator, retrigger and shuffler have settled on one version each
+  The first five, tape stop to reverser, have settled on one version each
 - Snap to 1/4, 1/8, 1/8 triplets, 1/16, 1/16 triplets or 1/32 (counted from
   each bar line), or off for free placement; regions
   move with swing, and a length readout shows notes and milliseconds while

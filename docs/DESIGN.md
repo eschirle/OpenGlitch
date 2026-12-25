@@ -13,7 +13,7 @@ at CMake configure time, built as a static library, and wrapped in JUCE 8
 on the next build.
 
 - `pd/glitch_clock.pd` — the 16-step sequencer
-- `pd/fx_*.pd` — the Pd effects (all but the first four) plus dry
+- `pd/fx_*.pd` — the Pd effects (all but the first five) plus dry
 - `pd/glitch_post.pd` — the per-effect output stage
 - `pd/glitch_master.pd` — master drive / filter / mix
 - `src/` — JUCE processor and editor
@@ -48,9 +48,8 @@ and played through a piecewise-linear warp within each 8th, so an off-beat
 timeline draws the same warp: when swing changes, the off-beat lines and
 the regions snapped to them move together.
 
-Reader effects tap a shared 10 s capture buffer, which caps how long some
-regions can be (OpenGlitch versions): Reverser D/2 and Stretcher
-D/(1 − speed), where D is 9.9 s. The editor won't let a region be drawn or
+OpenGlitch's Stretcher reads a 10 s capture buffer, which caps its regions at
+D/(1 − speed), where D is 9.9 s; some C++ effects stop at 15 s (see below). The editor won't let a region be drawn or
 resized past its effect's limit at the current tempo (the length readout
 turns red at MAX); if the tempo drops later, playback cuts the region at
 the limit.
@@ -67,7 +66,7 @@ crossfades (De-Click, 1–30 ms). Effect indices:
 | 2 | Modulator | ring mod, tremolo → metallic (C++ only) | `g2_mod_freq`, `g2_mod_depth`, `g2_mod_fm`, `fx_mod_sync`; behind MORE: `g2_mod_osc`, `_spread`, `_attack`, `_release` |
 | 3 | Retrigger | repeats the start of the region (C++ only) | `g2_retrig_start`, `_end`, `_link`, `_glide`, `_decay`, `_pitch` |
 | 4 | Shuffler | plays recent slices in random order (C++ only) | `g2_shuf_size`, `_range`, `_reverse` |
-| 5 | Reverser | plays recent audio backwards, per-channel amounts | `fx_rev_left`, `fx_rev_right` |
+| 5 | Reverser | plays what came before the region backwards (C++ only) | `g2_rev_length`, `g2_rev_bounce` |
 | 6 | Crusher | sample-rate crush + bit depth + drive | `fx_crush_rate`, `fx_crush_drive`, `fx_crush_bits` |
 | 7 | Gater | rhythmic chopper | `fx_gate_rate`, `fx_gate_duty` |
 | 8 | Delay | tempo-synced damped echo, tails ring past the step | `fx_delay_div`, `fx_delay_feedback` |
@@ -116,8 +115,8 @@ there; `<` `>` rotate the grid within its length. Four factory templates
 
 ## Two versions of each effect
 
-TapeStop, Modulator, Retrigger and Shuffler have one version, in C++; the
-patch plays effects 1 to 4 dry. The Modulator is Glitch 2's plus OpenGlitch's tempo sync.
+TapeStop, Modulator, Retrigger, Shuffler and Reverser have one version, in
+C++; the patch plays effects 1 to 5 dry. The Modulator is Glitch 2's plus OpenGlitch's tempo sync.
 The Retrigger is Glitch 2's plus OpenGlitch's pitch: pitched up, a repeat
 needs more audio than has gone by, so it starts before the region and ends
 where an unpitched one would. Linking its two lengths gives OpenGlitch's
@@ -125,6 +124,10 @@ steady repeats. The Shuffler is Glitch 2's slicing with one slice length, and
 OpenGlitch's way of choosing: every slice in range is equally likely, the live
 one included, and the range reaches back before the region (but not before
 playback started). A slice picked to play backwards is always an earlier one.
+The Reverser is OpenGlitch's: one pass backwards from the region's start, or a
+new one every LENGTH. Anything from before playback started is silence. BOUNCE
+is closer to Glitch 2's: back for half of LENGTH and forwards for the other
+half, over and over the same audio, but from before the region, not inside it.
 
 Every other effect comes in two versions, for A/B comparison. The
 GLITCH 2 / OPENGLITCH switch in the knob panel (`fxN_engine`) picks which one
@@ -142,15 +145,13 @@ default resonance and a Bandstop mode, on the same knobs) and its own 1 ms fades
 affect it.
 
 Its other effects start clean at every trigger and know only the audio since
-then: a Delay region shorter than its time changes nothing, and echoes end with the region. TapeStop and Stretcher
-regions can be 15 s long; the others have no limit.
+then: a Delay region shorter than its time changes nothing, and echoes end with the region. TapeStop, Reverser
+and Stretcher regions can be 15 s long; the others have no limit.
 
 Defaults are Glitch 2's, and the OpenGlitch versions use the nearest match
 their controls allow. The exceptions: Retrigger's glide and decay go by the
-region's length (0 to 200%) instead of a note length, TapeStop winds down across the
-whole region (Glitch 2 itself: a 1/4 note), and Reverser turns round halfway
-through the region (Glitch 2 itself: every 1/32, the same thing on a 1/16
-region).
+region's length (0 to 200%) instead of a note length, and TapeStop winds down across
+the whole region (Glitch 2 itself: a 1/4 note).
 
 Chaos is rolled in the processor, not the patch, so that either version can
 play the random effect. LFO targets with a Glitch 2 counterpart (Mod Freq,

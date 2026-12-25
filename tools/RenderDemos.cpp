@@ -208,7 +208,6 @@ int main (int argc, char** argv)
 
     const Scene scenes[] = {
         { "demo", [] { return renderFree ({}, 4.0); } },
-        { "fx5_reverser", solo (5.0f) },
         { "fx6_crusher", solo (6.0f) },
         { "fx7_gater", solo (7.0f) },
         { "fx8_delay", solo (8.0f) },
@@ -216,8 +215,6 @@ int main (int argc, char** argv)
         // Scenes exercising the 1.0 parity fixes:
         { "crush_bits2", solo (6.0f, [] (HeavyHarness& h)
               { h.set ("fx_crush_level", 2.0f); h.set ("fx_crush_drive", 1.0f); }) },
-        { "reverser_lr_split", solo (5.0f, [] (HeavyHarness& h)
-              { h.set ("fx_rev_left", 1.0f); h.set ("fx_rev_right", 0.0f); }) },
         { "delay_ringout", [] { return renderTicked ([] (HeavyHarness& h)
               { h.setAllSteps (0.0f); h.set ("step_1", 8.0f); h.set ("fx_delay_feedback", 0.7f); },
               { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }, 2); } },
