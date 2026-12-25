@@ -64,6 +64,7 @@ inline const NoteList& tapeNotes()     { static const auto n = withRegion (notes
 inline const NoteList& retrigNotes()   { static const auto n = notesBetween (1.5, 4.0 / 256.0 / 1.5); return n; }
 inline const NoteList& reverseNotes()  { static const auto n = withRegion (notesBetween (4.0, 4.0 / 256.0), true); return n; }
 inline const NoteList& stepNotes()     { static const auto n = notesBetween (1.5, 4.0 / 256.0 / 1.5); return n; }
+inline const NoteList& gateNotes()     { static const auto n = notesBetween (4.0, 4.0 / 128.0 / 1.5); return n; }
 
 inline int indexOf (const NoteList& notes, const std::string& name)
 {
@@ -74,7 +75,6 @@ inline int indexOf (const NoteList& notes, const std::string& name)
 }
 
 // --- settings ---------------------------------------------------------------
-constexpr int maxGateSteps = 16;
 
 struct Settings
 {
@@ -97,9 +97,7 @@ struct Settings
     double lofiFreq = 11025.0, lofiBits = 8.0, lofiFm = 0.0, lofiAttack = 2.5, lofiRelease = 25.0;
     bool lofiUnsigned = false;
     // 7 Gater
-    double gateSmooth = 0.05, gateStep = 0.125;
-    int gateSteps = 8;
-    std::array<float, maxGateSteps> gateLevels {};
+    double gateStep = 0.25, gateSmooth = 0.05, gateDuty = 0.5; // step: open, then closed
     // 8 Delay
     double delayTime = 0.25, delaySlew = 0.5, delayFeedback = 0.5, delaySend = 0.5, delayReturn = 1.0, delaySpread = 0.0;
     // 9 Stretcher
@@ -293,8 +291,8 @@ public:
         turnAt = 0;
         holdPhase = 0.0;
         held = {};
-        gateIndex = -1;
-        gateFrom = gateTo = 1.0;
+        gatePhase = 0.0;
+        gateOpen = true;
         gatePos = gateFade = 0;
         grains = {};
         stretchPos = 0.0;
@@ -616,31 +614,29 @@ private:
         return std::round (v * n) / n;
     }
 
+    // Open for DUTY of every step, then closed.
     Frame gater (Frame in, const Settings& s, const SCurve& curve) noexcept
     {
+        constexpr double hair = 1.0e-9; // absorbs rounding in the running phase
         const double length = samplesFor (s.gateStep);
-        const int index = (int) std::fmod (std::floor ((double) clock / length), std::clamp (s.gateSteps, 1, maxGateSteps));
-        const double target = (double) s.gateLevels[(size_t) index];
-        if (index != gateIndex && (gatePos == 0 || gatePos >= gateFade))
+        const bool open = gatePhase + hair < s.gateDuty;
+        if (open != gateOpen && gatePos >= gateFade) // very short parts wait for the last fade
         {
-            gateIndex = index;
-            gateFade = std::max ((int) std::max (1.0, sr * 0.001), (int) std::lround (length * s.gateSmooth));
+            gateOpen = open;
+            // SMOOTH is a share of the shorter part, so it always gets all the
+            // way open and closed. At least 1 ms, so it doesn't click.
+            gateFade = (int) std::max (sr * 0.001, std::round (length * std::min (s.gateDuty, 1.0 - s.gateDuty) * s.gateSmooth));
             gatePos = 0;
-            gateFrom = gateTo;
-            gateTo = target;
         }
-        double g = gateTo;
+        double g = gateOpen ? 1.0 : 0.0;
         if (gatePos < gateFade)
         {
-            const double c = curve ((double) gatePos / gateFade);
-            g = gateTo * c + gateFrom * (1.0 - c);
-            ++gatePos;
+            const double c = curve ((double) gatePos++ / gateFade);
+            g = gateOpen ? c : 1.0 - c;
         }
-        else if (index == gateIndex) // a level edited while its step sounds
-        {
-            gateTo += (target - gateTo) * smoothing;
-            g = gateTo;
-        }
+        gatePhase += 1.0 / length;
+        if (gatePhase + hair >= 1.0)
+            gatePhase -= 1.0;
         return { in.l * g, in.r * g };
     }
 
@@ -738,7 +734,7 @@ private:
     int head = 0, tail = 0, headDir = 1, tailDir = 1, sliceFade = 0, sliceFadeLength = 0;
     int turnAt = 0;                                         // reverser, which shares the shuffler's playheads
     double holdPhase = 0.0; Frame held;                     // lofi
-    int gateIndex = -1, gatePos = 0, gateFade = 0; double gateFrom = 1.0, gateTo = 1.0; // gater
+    double gatePhase = 0.0; bool gateOpen = true; int gatePos = 0, gateFade = 0; // gater
     double delayTarget[2] = {}, delayNow[2] = {}, delayCoeff = 0.001;
     struct Grain { int clock = 0, length = 1, fade = 1, start = 0, tail = 0; };
     std::array<Grain, 2> grains {};

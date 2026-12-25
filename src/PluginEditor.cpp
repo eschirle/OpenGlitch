@@ -62,7 +62,7 @@ static const char* effectBlurb (int effectIndex)
         case 4: return "Plays recent slices in a random order.";
         case 5: return "Plays the audio from just before the region backwards.";
         case 6: return "Lo-fi sampler: lowers the sample rate and the bit depth.";
-        case 7: return "Chops the step into rhythmic slices. Duty sets the size of the holes.";
+        case 7: return "Chops the sound on and off in time with the beat.";
         case 8: return "Tempo-synced echo with damped feedback. Time is measured in steps.";
         case 9: return "Drags the step at reduced speed, tape-style. Half speed is an octave down.";
         default: return "Untouched audio. Drop an effect onto the timeline to glitch this spot.";
@@ -73,7 +73,6 @@ static const char* glitch2Blurb (int effectIndex)
 {
     switch (effectIndex)
     {
-        case 7: return "Steps through the levels you draw, gliding between them.";
         case 8: return "Echoes with a gliding time. They stop with the region, so it needs one longer than TIME.";
         case 9: return "Slows time with short grains and keeps the pitch.";
         default: return effectBlurb (effectIndex); // only one version
@@ -2136,64 +2135,6 @@ void SequencerBar::paint (juce::Graphics& g)
 // ---------------------------------------------------------------------------
 // EffectPanel
 // ---------------------------------------------------------------------------
-GateStepsView::GateStepsView (juce::AudioProcessorValueTreeState& state)
-{
-    for (int i = 0; i < glitch2::maxGateSteps; ++i)
-    {
-        auto* param = state.getParameter ("g2_gate_level_" + juce::String (i + 1));
-        jassert (param != nullptr);
-        attachments.push_back (std::make_unique<juce::ParameterAttachment> (*param, [this, i] (float v)
-        {
-            levels[(size_t) i] = v;
-            repaint();
-        }));
-        attachments.back()->sendInitialUpdate();
-    }
-    stepsAttachment = std::make_unique<juce::ParameterAttachment> (*state.getParameter ("g2_gate_steps"), [this] (float v)
-    {
-        steps = juce::jlimit (1, glitch2::maxGateSteps, juce::roundToInt (v));
-        repaint();
-    });
-    stepsAttachment->sendInitialUpdate();
-}
-
-void GateStepsView::paint (juce::Graphics& g)
-{
-    g.setColour (glitch::palette::cellOff);
-    g.fillRoundedRectangle (getLocalBounds().toFloat(), 3.0f);
-    const float w = (float) getWidth() / (float) steps, h = (float) getHeight() - 4.0f;
-    for (int i = 0; i < steps; ++i)
-    {
-        const float level = juce::jmax (2.0f, h * levels[(size_t) i]);
-        g.setColour (colour.withAlpha (levels[(size_t) i] > 0.0f ? 0.9f : 0.35f));
-        g.fillRect ((float) i * w + 1.0f, 2.0f + h - level, w - 2.0f, level);
-    }
-}
-
-void GateStepsView::setFrom (juce::Point<float> p)
-{
-    const int i = juce::jlimit (0, steps - 1, (int) (p.x / (float) getWidth() * (float) steps));
-    auto& attachment = *attachments[(size_t) i];
-    if (! touched[(size_t) i])
-    {
-        touched[(size_t) i] = true;
-        attachment.beginGesture();
-    }
-    float v = juce::jlimit (0.0f, 1.0f, 1.0f - (p.y - 2.0f) / ((float) getHeight() - 4.0f));
-    if (v < 0.04f) v = 0.0f; // the ends are easy to hit
-    if (v > 0.96f) v = 1.0f;
-    attachment.setValueAsPartOfGesture (v);
-}
-
-void GateStepsView::mouseDown (const juce::MouseEvent& e) { setFrom (e.position); }
-void GateStepsView::mouseDrag (const juce::MouseEvent& e) { setFrom (e.position); }
-void GateStepsView::mouseUp (const juce::MouseEvent&)
-{
-    for (size_t i = 0; i < touched.size(); ++i)
-        if (std::exchange (touched[i], false))
-            attachments[i]->endGesture();
-}
-
 void LinkButton::paintButton (juce::Graphics& g, bool highlighted, bool)
 {
     const bool on = getToggleState();
@@ -2211,7 +2152,7 @@ void LinkButton::paintButton (juce::Graphics& g, bool highlighted, bool)
 }
 
 EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
-    : stateRef (state), gateSteps (state)
+    : stateRef (state)
 {
     using namespace glitch::palette;
 
@@ -2221,10 +2162,6 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     blurb.setColour (juce::Label::textColourId, textDim);
     addAndMakeVisible (blurb);
 
-    knobsForEffect[7] = { addKnob (state, "fx_gate_rate", "RATE",
-                                   "Chops per step."),
-                          addKnob (state, "fx_gate_duty", "DUTY",
-                                   "Size of the holes the gate cuts.") };
     knobsForEffect[8] = { addKnob (state, "fx_delay_div", "TIME",
                                    "Echo time in step lengths."),
                           addKnob (state, "fx_delay_feedback", "FEEDBACK",
@@ -2304,9 +2241,9 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     moreKnobs[6] = { lofiFreq, knob ("g2_lofi_fm", "FREQ MOD", "How far the input level pushes FREQ up or down."), lofiAttack, lofiRelease };
     grayOutUnless ("g2_lofi_fm", { lofiAttack, lofiRelease }, [] (float fm) { return std::abs (fm) >= 0.5f; }); // shows as 0
     selectorForGlitch2[6] = addSelector ("g2_lofi_type", "TYPE", "Signed has a true zero; Unsigned doesn't, so quiet parts buzz.");
-    knobsForGlitch2[7] = { knob ("g2_gate_step", "STEP", "Length of one step."),
-                           knob ("g2_gate_steps", "STEPS", "How many steps before the levels repeat."),
-                           knob ("g2_gate_smooth", "SMOOTH", "How much of each step is spent gliding to its level.") };
+    knobsForGlitch2[7] = { knob ("g2_gate_step", "STEP", "Length of one chop: on, then off."),
+                           knob ("g2_gate_smooth", "SMOOTH", "Softens the edges, from a tight chop to a pulsing swell."),
+                           knob ("g2_gate_duty", "DUTY", "How much of each step is on. Low is a short stab, high a small gap.") };
     knobsForGlitch2[8] = { knob ("g2_delay_time", "TIME", "Echo time."),
                            knob ("g2_delay_slew", "SLEW", "How quickly the echo time follows a change; low values bend the pitch for longer."),
                            knob ("g2_delay_feedback", "FEEDBACK", "How much of each echo repeats."),
@@ -2329,9 +2266,6 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
         showVersion (showingGlitch2);
     };
     addChildComponent (moreButton);
-
-    gateSteps.setTooltip ("Level of each step. Drag across to draw.");
-    addChildComponent (gateSteps);
 
     for (auto* b : { &glitch2Button, &openGlitchButton })
     {
@@ -2490,8 +2424,6 @@ void EffectPanel::showVersion (bool isGlitch2)
         selector->box.setVisible (shown);
         selector->nameLabel.setVisible (shown);
     }
-    gateSteps.setColour (colour);
-    gateSteps.setVisible (isGlitch2 && currentEffect == 7);
     linkButton.setColour (colour);
     linkButton.setVisible (isGlitch2 && currentEffect == 3);
     bounceButton.setVisible (isGlitch2 && currentEffect == 5);
@@ -2568,7 +2500,7 @@ void EffectPanel::resized()
     auto* selector = showingGlitch2 && ! showingMore ? selectorForGlitch2[(size_t) currentEffect] : nullptr;
     // Up to eight controls share the row, so they shrink to fit. A selector
     // that doesn't fit beside full-size knobs takes 78 pixels.
-    const int room = getWidth() - 20 - (selector != nullptr ? 82 : 0) - (gateSteps.isVisible() ? 150 : 0)
+    const int room = getWidth() - 20 - (selector != nullptr ? 82 : 0)
                          - (linkButton.isVisible() ? 24 : 0);
     const int knobW = juce::jmin (84, room / juce::jmax (1, (int) shown.size()) - (shown.size() > 4 ? 0 : 4));
     const float nameHeight = knobW >= 70 ? 13.5f : knobW >= 50 ? 11.0f : 10.0f;
@@ -2592,7 +2524,6 @@ void EffectPanel::resized()
         selector->nameLabel.setBounds (x + 2, top, 78, 14);
         selector->box.setBounds (x + 2, top + 32, 78, 22);
     }
-    gateSteps.setBounds (x + 6, top + 6, getWidth() - x - 16, 82);
 
     const int outTop = getHeight() - 92;
     outCaption.setBounds (14, outTop, 70, 14);

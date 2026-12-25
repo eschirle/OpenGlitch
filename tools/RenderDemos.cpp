@@ -208,7 +208,6 @@ int main (int argc, char** argv)
 
     const Scene scenes[] = {
         { "demo", [] { return renderFree ({}, 4.0); } },
-        { "fx7_gater", solo (7.0f) },
         { "fx8_delay", solo (8.0f) },
         { "fx9_stretcher", solo (9.0f) },
         // Scenes exercising the 1.0 parity fixes:

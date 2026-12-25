@@ -498,7 +498,7 @@ TEST_CASE ("host: FX dice with a seed is reproducible", "[host][dice]")
         h.setParam ("seq_seed", seed);
         h.proc.randomizeFxKnobs();
         std::vector<float> values;
-        for (auto* id : { "g2_mod_freq", "fx_gate_rate", "fx3_pan", "fx7_post_freq" })
+        for (auto* id : { "g2_mod_freq", "g2_gate_step", "fx3_pan", "fx7_post_freq" })
             values.push_back (h.proc.apvts.getRawParameterValue (id)->load());
         return values;
     };
@@ -1147,6 +1147,23 @@ TEST_CASE ("host: LFO on crush rate audibly animates the crusher", "[host][lfo]"
     REQUIRE (maxDiff (swept, still) > 0.05f);
 }
 
+TEST_CASE ("host: LFO on gate rate and gate duty move the gater", "[host][lfo]")
+{
+    auto render = [] (lfo::Target target, float depth)
+    {
+        Harness h;
+        h.playhead.playing = true;
+        auto cells = std::vector<int> (16, OpenGlitchAudioProcessor::tieValue);
+        cells[0] = 7;
+        h.proc.setLoopCells (cells);
+        h.setParam ("lfo1_target", (float) target);
+        h.setParam ("lfo1_depth", depth);
+        return h.run (1.5);
+    };
+    for (auto target : { lfo::gateRate, lfo::gateDuty })
+        REQUIRE (maxDiff (render (target, 1.0f), render (target, 0.0f)) > 0.1f);
+}
+
 TEST_CASE ("host: filter sweeps and master volume are audible", "[host][sweep]")
 {
     auto runWith = [] (std::initializer_list<std::pair<const char*, float>> params,
@@ -1457,22 +1474,27 @@ TEST_CASE ("versions: every effect starts on Glitch 2, and both versions sound",
 
 TEST_CASE ("versions: switching while the effect plays is heard at once", "[host][versions]")
 {
-    // A gate that never opens in the Glitch 2 version, and does in OpenGlitch's.
+    // A stretcher at full speed, so doing nothing, in the Glitch 2 version only.
     Harness h;
     auto cells = std::vector<int> (16, OpenGlitchAudioProcessor::tieValue);
-    cells[0] = 7;
+    cells[0] = 9;
     h.proc.setLoopCells (cells);
-    for (int i = 1; i <= 16; ++i)
-        h.setParam ("g2_gate_level_" + juce::String (i), 0.0f);
+    h.setParam ("g2_str_speed", 1.0f);
     h.playhead.playing = true;
     h.run (0.5);
-    REQUIRE (rms (h.run (0.2)) < 0.01f);
-    h.setParam ("fx7_engine", 1.0f);
+    auto change = [&]
+    {
+        std::vector<float> in;
+        const auto out = h.run (0.2, &in);
+        return maxDiff (out, in);
+    };
+    const float plain = change();
+    h.setParam ("fx9_engine", 1.0f);
     h.run (0.05);
-    REQUIRE (rms (h.run (0.25)) > 0.1f);
-    h.setParam ("fx7_engine", 0.0f);
+    REQUIRE (change() > plain + 0.1f);
+    h.setParam ("fx9_engine", 0.0f);
     h.run (0.05);
-    REQUIRE (rms (h.run (0.2)) < 0.01f);
+    REQUIRE (change() < plain + 0.01f);
 }
 
 TEST_CASE ("versions: the A/B switch hides for effects with one version", "[host][ui][versions]")
@@ -1484,8 +1506,9 @@ TEST_CASE ("versions: the A/B switch hides for effects with one version", "[host
     REQUIRE (h.proc.apvts.getParameter ("fx4_engine") == nullptr);
     REQUIRE (h.proc.apvts.getParameter ("fx5_engine") == nullptr);
     REQUIRE (h.proc.apvts.getParameter ("fx6_engine") == nullptr);
+    REQUIRE (h.proc.apvts.getParameter ("fx7_engine") == nullptr);
     EffectPanel panel (h.proc.apvts);
-    for (int effect : { 1, 2, 3, 4, 5, 6, 7, 1, 9 })
+    for (int effect : { 1, 2, 3, 4, 5, 6, 7, 8, 1, 9 })
     {
         INFO ("effect " << effect);
         panel.setEffect (effect);
@@ -1748,7 +1771,7 @@ TEST_CASE ("versions: chaos plays both versions, and the choice is saved", "[hos
     Harness other;
     other.proc.setStateInformation (state.getData(), (int) state.getSize());
     REQUIRE_FALSE (other.proc.usesGlitch2 (9));
-    REQUIRE (other.proc.usesGlitch2 (7));
+    REQUIRE (other.proc.usesGlitch2 (8));
     REQUIRE (std::abs (other.proc.apvts.getRawParameterValue ("g2_retrig_decay")->load() - 0.4f) < 0.001f);
 }
 
@@ -1956,7 +1979,6 @@ std::vector<ParityScenario> parityScenarios()
     {
         h.useOpenGlitch();
         for (const auto& [id, value] : std::initializer_list<std::pair<const char*, float>> {
-                 { "fx_gate_rate", 4.0f },
                  { "fx_delay_div", 0.75f }, { "fx_delay_feedback", 0.55f }, { "fx_stretch_speed", 0.5f } })
             h.setParam (id, value);
         for (int n = 1; n <= 9; ++n)

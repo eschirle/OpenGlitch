@@ -13,7 +13,7 @@ at CMake configure time, built as a static library, and wrapped in JUCE 8
 on the next build.
 
 - `pd/glitch_clock.pd` — the 16-step sequencer
-- `pd/fx_*.pd` — the Pd effects (all but the first six) plus dry
+- `pd/fx_*.pd` — the Pd effects (all but the first seven) plus dry
 - `pd/glitch_post.pd` — the per-effect output stage
 - `pd/glitch_master.pd` — master drive / filter / mix
 - `src/` — JUCE processor and editor
@@ -68,7 +68,7 @@ crossfades (De-Click, 1–30 ms). Effect indices:
 | 4 | Shuffler | plays recent slices in random order (C++ only) | `g2_shuf_size`, `_range`, `_reverse` |
 | 5 | Reverser | plays what came before the region backwards (C++ only) | `g2_rev_length`, `g2_rev_bounce` |
 | 6 | Crusher | lower sample rate and bit depth (C++ only) | `g2_lofi_freq`, `_bits`, `_type`; behind MORE: `_fm`, `_attack`, `_release` |
-| 7 | Gater | rhythmic chopper | `fx_gate_rate`, `fx_gate_duty` |
+| 7 | Gater | rhythmic chopper (C++ only) | `g2_gate_step`, `_smooth`, `_duty` |
 | 8 | Delay | tempo-synced damped echo, tails ring past the step | `fx_delay_div`, `fx_delay_feedback` |
 | 9 | Stretcher | tape-style half-speed drag | `fx_stretch_speed` |
 
@@ -115,8 +115,8 @@ there; `<` `>` rotate the grid within its length. Four factory templates
 
 ## Two versions of each effect
 
-TapeStop, Modulator, Retrigger, Shuffler, Reverser and Crusher have one
-version, in C++; the patch plays effects 1 to 6 dry. The Modulator is Glitch 2's plus OpenGlitch's tempo sync.
+All effects but the Delay and Stretcher have one version, in C++; the patch
+plays effects 1 to 7 dry. The Modulator is Glitch 2's plus OpenGlitch's tempo sync.
 The Retrigger is Glitch 2's plus OpenGlitch's pitch: pitched up, a repeat
 needs more audio than has gone by, so it starts before the region and ends
 where an unpitched one would. Its two lengths start linked, which gives
@@ -129,8 +129,10 @@ new one every LENGTH. Anything from before playback started is silence. BOUNCE
 is closer to Glitch 2's: back for half of LENGTH and forwards for the other
 half, over and over the same audio, but from before the region, not inside it.
 The Crusher is Glitch 2's, with bit depths up to 16.
+The Gater has Glitch 2's soft edges and note lengths with OpenGlitch's duty, in
+place of a drawn pattern of levels. A step is one chop, on and off.
 
-Every other effect comes in two versions, for A/B comparison. The
+The other two come in two versions, for A/B comparison. The
 GLITCH 2 / OPENGLITCH switch in the knob panel (`fxN_engine`) picks which one
 plays; each has its own knobs, and shift-click switches them all. All start
 on Glitch 2. Switching while the effect plays restarts it in the other
@@ -157,8 +159,7 @@ the whole region (Glitch 2 itself: a 1/4 note), and the Crusher starts at 4 kHz
 
 Chaos is rolled in the processor, not the patch, so that either version can
 play the random effect. LFO targets with a Glitch 2 counterpart (Mod Freq,
-Retrig Pitch, Retrig Rate, Crush Rate, Crush Bits, Delay Feedback, Stretch Speed) move both versions;
-the other effect targets only move OpenGlitch's.
+Retrig Pitch, Retrig Rate, Crush Rate, Crush Bits, Gate Rate, Gate Duty, Delay Feedback, Stretch Speed) move both versions.
 
 ## Output stages
 

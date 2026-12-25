@@ -297,9 +297,9 @@ TEST_CASE ("master: drive mix, resonance and filter mix are live", "[dsp][master
     REQUIRE (rms (hpBypassed) > rms (clean) * 0.8f);
 }
 
-TEST_CASE ("effects 1 to 6: the patch plays them dry, as JUCE plays the effects", "[dsp][fx]")
+TEST_CASE ("effects 1 to 7: the patch plays them dry, as JUCE plays the effects", "[dsp][fx]")
 {
-    for (float effect : { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f })
+    for (float effect : { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f })
     {
         HeavyHarness dry, wet;
         dry.setAllSteps (0.0f);
@@ -317,10 +317,8 @@ TEST_CASE ("smoothing: block-rate parameter jumps stay bounded", "[dsp][fx]")
         const char* param;
         float fx, lo, hi, factor;
     };
-    // The gater's edges are inherently steep, so its bound is only a smoke check.
     const Site sites[] = {
         { "fx_delay_feedback", 8.0f, 0.0f, 0.95f, 1.5f },
-        { "fx_gate_duty", 7.0f, 0.05f, 0.95f, 3.0f },
     };
 
     for (const auto& s : sites)

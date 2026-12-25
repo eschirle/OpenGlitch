@@ -69,11 +69,11 @@ public:
     float getOutputPeak (int index) const noexcept { return outputPeaks[(size_t) index & 255]; }
     int getOutputPeakIndex() const noexcept { return outputPeakIndex.load (std::memory_order_relaxed); }
 
-    // Effects from Gater (7) on come in two versions for A/B comparison,
+    // Effects from Delay (8) on come in two versions for A/B comparison,
     // picked by their "fxN_engine" parameter: the Pd one, or the Glitch 2 one
     // (the default; see Glitch2Engine.h). Switching while the effect plays
-    // restarts it. The first six only have the C++ version.
-    static constexpr int firstWithTwoVersions = 7;
+    // restarts it. The first seven only have the C++ version.
+    static constexpr int firstWithTwoVersions = 8;
     bool usesGlitch2 (int effect) const noexcept
     {
         if (effect < firstWithTwoVersions)
@@ -287,7 +287,7 @@ private:
                    retrigStart, retrigEnd, retrigGlide, retrigDecay, retrigPitch, retrigLink,
                    shufSize, shufRange, shufReverse,
                    revLength, revBounce, lofiFreq, lofiBits, lofiType, lofiFm, lofiAttack, lofiRelease,
-                   gateSmooth, gateStep, gateSteps, delayTime, delaySlew, delayFeedback, delaySend, delayReturn, delaySpread,
+                   gateStep, gateSmooth, gateDuty, delayTime, delaySlew, delayFeedback, delaySend, delayReturn, delaySpread,
                    strSpeed, strGrain, strSmooth, strJitter, strGm, strAttack, strRelease, numG2Params };
     static const char* const g2Ids[numG2Params];
     void updateG2Settings();
@@ -296,7 +296,6 @@ private:
     glitch2::Settings g2Settings;             // rebuilt every block
     std::atomic<float>* engineRaw[9] = {}; // null for effects with one version
     std::atomic<float>* g2Raw[numG2Params] = {};
-    std::atomic<float>* gateLevelRaw[glitch2::maxGateSteps] = {};
     int activeEffect = 0;       // audio thread: the last effect triggered
     bool activeIsG2 = false;    // and which version it started in
     float chaosNow = 0.0f;      // chaos with its LFO; rolled here, not in Pd

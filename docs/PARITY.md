@@ -48,7 +48,7 @@ not in 1.0.
 | 6 Crusher | Amount (bits) | `g2_lofi_bits` (1–16, LFO-modulatable) | Implemented |
 | 6 Crusher | Quantise | `g2_lofi_freq` (sample-rate decimation), with `g2_lofi_fm` | Adapted |
 | 6 Crusher | Smooth | — | Deferred |
-| 7 Gater | Speed / Length | `fx_gate_rate` / `fx_gate_duty` | Implemented |
+| 7 Gater | Speed / Length | `g2_gate_step` / `g2_gate_duty`, `g2_gate_smooth` | Implemented |
 | 7 Gater | Volume | `fx7_gain` (per-effect output gain) | Adapted |
 | 8 Delay | Size | `fx_delay_div` (tempo divisions of a step) | Adapted |
 | 8 Delay | Feedback | `fx_delay_feedback`; tails ring past the step like the original | Implemented |

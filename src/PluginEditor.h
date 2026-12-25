@@ -286,30 +286,6 @@ private:
         swingAttachment;
 };
 
-// The Glitch 2 Gater's step levels: one bar per step, drag to draw.
-class GateStepsView : public juce::Component,
-                      public juce::SettableTooltipClient
-{
-public:
-    explicit GateStepsView (juce::AudioProcessorValueTreeState& state);
-
-    void setColour (juce::Colour c) { colour = c; repaint(); }
-    void paint (juce::Graphics&) override;
-    void mouseDown (const juce::MouseEvent&) override;
-    void mouseDrag (const juce::MouseEvent&) override;
-    void mouseUp (const juce::MouseEvent&) override;
-
-private:
-    void setFrom (juce::Point<float>);
-
-    juce::Colour colour;
-    int steps = 8;
-    std::array<float, glitch2::maxGateSteps> levels {};
-    std::array<bool, glitch2::maxGateSteps> touched {}; // gestures open in this drag
-    std::vector<std::unique_ptr<juce::ParameterAttachment>> attachments;
-    std::unique_ptr<juce::ParameterAttachment> stepsAttachment;
-};
-
 // A chain link that lights up in the effect's colour while it's on.
 class LinkButton : public juce::Button
 {
@@ -363,7 +339,6 @@ private:
     std::array<std::vector<Knob*>, 10> knobsForGlitch2;
     std::array<Selector*, 10> selectorForGlitch2 {};
     std::vector<std::unique_ptr<Selector>> selectors;
-    GateStepsView gateSteps;
     juce::TextButton glitch2Button { "GLITCH 2" }, openGlitchButton { "OPENGLITCH" };
     std::unique_ptr<juce::ParameterAttachment> versionAttachment;
 

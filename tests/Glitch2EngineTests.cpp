@@ -247,17 +247,28 @@ TEST_CASE ("glitch2: stretcher slows time and keeps the pitch", "[glitch2]")
     REQUIRE (std::abs (timeOf (out[0][36100]) - timeOf (out[0][24100]) - 3000.0) < 3.0);
 }
 
-TEST_CASE ("glitch2: gater alternates 1/32 on and off, with soft edges", "[glitch2]")
+TEST_CASE ("glitch2: gater opens for DUTY of every step, with soft edges", "[glitch2]")
 {
-    Rig rig;
-    for (size_t i = 0; i < rig.settings.gateLevels.size(); ++i)
-        rig.settings.gateLevels[i] = i % 2 == 0 ? 1.0f : 0.0f;
-    rig.engine->trigger (7, 8 * sixteenth, 0);
-    const auto out = rig.run (24000, full);
-    REQUIRE (std::abs (out[0][1500] - 0.5f) < 0.001f);
-    REQUIRE (std::abs (out[0][4500]) < 0.001f);
-    REQUIRE (std::abs (out[0][7500] - 0.5f) < 0.001f);
-    REQUIRE (largestStep (out[0], 0, 24000) < 0.02f);
+    for (double step : { 0.25, 1.0 / 3.0 })
+        for (double duty : { 0.05, 0.2, 0.5, 0.95 })
+            for (double smooth : { 0.0, 0.05, 1.0 })
+            {
+                INFO ("step " << step << " duty " << duty << " smooth " << smooth);
+                Rig rig;
+                rig.settings.gateStep = step;
+                rig.settings.gateDuty = duty;
+                rig.settings.gateSmooth = smooth;
+                rig.engine->trigger (7, 16 * sixteenth, 0);
+                const auto out = rig.run (72000, full)[0];
+                const int length = (int) std::lround (step * 24000.0), on = (int) std::lround (length * duty);
+                for (int k = 1; k * length < 72000; ++k)
+                {
+                    // All the way open as it's about to close, and the other way round.
+                    REQUIRE (std::abs (out[(size_t) (k * length + on - 2)] - 0.5f) < 0.002f);
+                    REQUIRE (std::abs (out[(size_t) (k * length - 2)]) < 0.002f);
+                }
+                REQUIRE (largestStep (out, 0, 72000) < 0.022f); // a 1 ms fade
+            }
 }
 
 TEST_CASE ("glitch2: delay echoes at half level, then halves, spread on one side", "[glitch2]")
@@ -402,7 +413,7 @@ TEST_CASE ("glitch2: back-to-back regions and the end of a region crossfade", "[
             continue; // steps are the point of the crusher
         INFO ("effect " << effect);
         Rig rig;
-        rig.settings.gateLevels.fill (1.0f);
+        rig.settings.gateDuty = 1.0;
         rig.engine->seed (1);
         for (int k = 0; k < 4; ++k)
             rig.engine->trigger (effect, 7001.0, k * 7001);
@@ -423,7 +434,6 @@ TEST_CASE ("glitch2: block size doesn't change the sound", "[glitch2]")
         auto render = [effect] (int block)
         {
             Rig rig;
-            rig.settings.gateLevels = { 1.0f, 0.3f };
             rig.settings.strJitter = 0.5;
             rig.settings.strip[(size_t) effect].filter = 1;
             rig.engine->seed (9);
@@ -448,6 +458,7 @@ TEST_CASE ("glitch2: extreme settings stay finite at every sample rate", "[glitc
                 s.modFm = s.lofiFm = e > 0 ? 10000.0 : -10000.0;
                 s.retrigDecay = 2.0 * e;
                 s.modOsc = s.modSpread = s.shufReverse = s.gateSmooth = s.strSmooth = s.strJitter = e;
+                s.gateDuty = 0.05 + 0.9 * e;
                 s.retrigPitch = e > 0 ? 2.0 : 0.25;
                 s.retrigGlide = 2.0 * e;
                 s.retrigStart = s.retrigEnd = s.gateStep = s.delayTime = s.revLength = e > 0 ? 1.5 : 4.0 / 384.0;
@@ -524,7 +535,7 @@ TEST_CASE ("glitch2: crusher's bits set how many levels there are, and 16 is cle
 
 TEST_CASE ("glitch2: time lists run from long to short", "[glitch2]")
 {
-    for (const auto* list : { &glitch2::retrigNotes(), &glitch2::stepNotes() })
+    for (const auto* list : { &glitch2::retrigNotes(), &glitch2::stepNotes(), &glitch2::gateNotes() })
         for (size_t i = 1; i < list->size(); ++i)
             REQUIRE ((*list)[i - 1].beats > (*list)[i].beats);
     REQUIRE (glitch2::stepNotes()[(size_t) glitch2::indexOf (glitch2::stepNotes(), "1/16")].name == "1/16");

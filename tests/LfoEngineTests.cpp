@@ -58,11 +58,11 @@ TEST_CASE ("extended targets combine within their ranges", "[lfo]")
     REQUIRE_THAT (applyMod (delayFeedback, 0.55f, 1.0), WithinAbs (0.95, 1e-4));
     REQUIRE_THAT (applyMod (stretchSpeed, 0.5f, -1.0), WithinAbs (0.1, 1e-4));
     REQUIRE_THAT (applyMod (retrigRate, 1.0f, 1.0), WithinAbs (2.0, 1e-4));
-    REQUIRE_THAT (applyMod (gateRate, 4.0f, 1.0), WithinAbs (11.5, 1e-4));
+    REQUIRE_THAT (applyMod (gateRate, 1.0f, 1.0), WithinAbs (2.0, 1e-4));
 
     // zero contribution stays an exact identity
     REQUIRE (applyMod (crushRate, 2500.0f, 0.0) == 2500.0f);
-    REQUIRE (applyMod (gateRate, 4.0f, 0.0) == 4.0f);
+    REQUIRE (applyMod (gateRate, 1.0f, 0.0) == 1.0f);
     // the derivative targets never touch parameter values
     REQUIRE (applyMod (lfo1Rate, 123.0f, 1.0) == 123.0f);
     REQUIRE (applyMod (lfo1Depth, 123.0f, 1.0) == 123.0f);

@@ -134,12 +134,9 @@ static std::unique_ptr<juce::AudioProcessorParameterGroup> createGlitch2Group (c
     number ("g2_lofi_fm", "Crush FM Depth", -10000.0f, 10000.0f, 0.0f, -10000.0f, "Hz", 0);
     followerTimes ("g2_lofi_attack", "g2_lofi_release", "Crush");
 
+    note ("g2_gate_step", "Gate Step", glitch2::gateNotes(), "1/16");
     percent ("g2_gate_smooth", "Gate Smoothing", 0.05f);
-    note ("g2_gate_step", "Gate Step Time", glitch2::stepNotes(), "1/32");
-    group->addChild (makeInt ("g2_gate_steps", "G2 Gate Steps", 2, glitch2::maxGateSteps, 8, ""));
-    for (int i = 1; i <= glitch2::maxGateSteps; ++i)
-        percent (("g2_gate_level_" + juce::String (i)).toRawUTF8(), ("Gate Level " + juce::String (i)).toRawUTF8(),
-                 (i & 1) != 0 ? 1.0f : 0.0f);
+    percent ("g2_gate_duty", "Gate Duty", 0.5f, 0.05f, 0.95f); // the open share of a step
 
     note ("g2_delay_time", "Delay Time", glitch2::stepNotes(), "1/16");
     percent ("g2_delay_slew", "Delay Slew", 0.5f);
@@ -164,7 +161,7 @@ const char* const OpenGlitchAudioProcessor::g2Ids[numG2Params] = {
     "g2_shuf_size", "g2_shuf_range", "g2_shuf_reverse",
     "g2_rev_length", "g2_rev_bounce",
     "g2_lofi_freq", "g2_lofi_bits", "g2_lofi_type", "g2_lofi_fm", "g2_lofi_attack", "g2_lofi_release",
-    "g2_gate_smooth", "g2_gate_step", "g2_gate_steps",
+    "g2_gate_step", "g2_gate_smooth", "g2_gate_duty",
     "g2_delay_time", "g2_delay_slew", "g2_delay_feedback", "g2_delay_send", "g2_delay_return", "g2_delay_spread",
     "g2_str_speed", "g2_str_grain", "g2_str_smooth", "g2_str_jitter", "g2_str_gm", "g2_str_attack", "g2_str_release"
 };
@@ -243,10 +240,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::cr
     // Defaults match the Glitch 2 versions where the controls allow, so
     // switching between the two starts from a similar sound.
     auto effects = std::make_unique<juce::AudioProcessorParameterGroup> ("effects", "Effects", "|");
-    effects->addChild (makeInt ("fx_gate_rate", "Gate Rate", 1, 16, 1, "per step"));
-    effects->addChild (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("fx_gate_duty", 1), "Gate Duty",
-        juce::NormalisableRange<float> (0.05f, 0.95f), 0.5f, percentAttributes()));
     effects->addChild (makeFloat ("fx_delay_div", "Delay Time", 0.25f, 4.0f, 1.0f, 1.0f, "x step"));
     effects->addChild (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID ("fx_delay_feedback", 1), "Delay Feedback",
@@ -344,7 +337,6 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
 
     static const char* const linkedIds[] = {
         "seq_chaos", "seq_length", "seq_swing", "seq_declick", "seq_stepenv", "seq_seed",
-        "fx_gate_rate", "fx_gate_duty",
         "fx_delay_div", "fx_delay_feedback", "fx_stretch_speed",
         "master_drive", "master_drive_mix", "master_lowpass", "master_filter_type",
         "master_reso", "master_filter_mix", "master_mix", "bypass"
@@ -361,9 +353,7 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
     static const std::pair<const char*, int> modTargets[] = {
         { "master_lowpass", lfo::filterFreq }, { "master_drive", lfo::drive },
         { "seq_chaos", lfo::chaos },
-        { "fx_gate_duty", lfo::gateDuty },
         { "fx_delay_feedback", lfo::delayFeedback }, { "fx_stretch_speed", lfo::stretchSpeed },
-        { "fx_gate_rate", lfo::gateRate },
     };
     for (auto& link : paramLinks)
         for (const auto& [id, target] : modTargets)
@@ -393,8 +383,6 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
         g2Raw[i] = apvts.getRawParameterValue (g2Ids[i]);
         jassert (g2Raw[i] != nullptr);
     }
-    for (int i = 0; i < glitch2::maxGateSteps; ++i)
-        gateLevelRaw[i] = apvts.getRawParameterValue ("g2_gate_level_" + juce::String (i + 1));
     for (int n = 0; n < 9; ++n)
     {
         sweepRaw[n][0] = apvts.getRawParameterValue ("fx" + juce::String (n + 1) + "_sweep_shape");
@@ -535,7 +523,6 @@ void OpenGlitchAudioProcessor::randomizeFxKnobs()
     auto rng = makeSeededRng (seedRaw, dicePressCount);
 
     juce::StringArray ids { "fx_mod_sync",
-                            "fx_gate_rate", "fx_gate_duty",
                             "fx_delay_div", "fx_delay_feedback", "fx_stretch_speed" };
     static const char* const postIds[] = { "post_mode", "post_freq", "pan", "mix", "gain" };
     for (int n = 1; n <= 9; ++n)
@@ -544,8 +531,6 @@ void OpenGlitchAudioProcessor::randomizeFxKnobs()
     // Both versions of an effect roll; which one plays is left alone.
     for (auto* id : g2Ids)
         ids.add (id);
-    for (int i = 1; i <= glitch2::maxGateSteps; ++i)
-        ids.add ("g2_gate_level_" + juce::String (i));
     // The Retrigger's link stays as it is, and keeps its two lengths equal.
     const bool linked = g2Raw[retrigLink]->load() > 0.5f;
     ids.removeString (g2Ids[retrigLink]);
@@ -1222,11 +1207,10 @@ void OpenGlitchAudioProcessor::updateG2Settings()
     s.lofiFm = value (lofiFm);
     s.lofiAttack = value (lofiAttack);
     s.lofiRelease = value (lofiRelease);
+    // The LFO's Gate Rate speeds the steps up or down, by up to double.
+    s.gateStep = beats (gateStep, glitch2::gateNotes()) / lfo::applyMod (lfo::gateRate, 1.0f, (double) modContrib[lfo::gateRate]);
     s.gateSmooth = value (gateSmooth);
-    s.gateStep = beats (gateStep, glitch2::stepNotes());
-    s.gateSteps = index (gateSteps);
-    for (size_t i = 0; i < s.gateLevels.size(); ++i)
-        s.gateLevels[i] = gateLevelRaw[i]->load (std::memory_order_relaxed);
+    s.gateDuty = modulated (gateDuty, lfo::gateDuty, 0.05, 0.95);
     s.delayTime = beats (delayTime, glitch2::stepNotes());
     s.delaySlew = value (delaySlew);
     s.delayFeedback = modulated (delayFeedback, lfo::delayFeedback, 0.0, 1.0);
