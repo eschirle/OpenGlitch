@@ -2815,17 +2815,19 @@ void LfoPanel::drawScope (juce::Graphics& g, juce::Rectangle<float> r) const
     }
 
     // Routing labels
-    static const char* const targetNames[] = { "OFF", "CHAOS", "BITS", "C.DRIVE", "C.RATE",
-                                               "DLY FB", "DRIVE", "FILTER", "DUTY", "G.RATE",
-                                               "MOD", "PITCH", "R.RATE", "STRETCH", "TAPE",
-                                               "L1 RATE", "L1 DEPTH" };
+    auto targetName = [&c] (int n)
+    {
+        const auto& all = OpenGlitchAudioProcessor::lfoTargets();
+        return all[(size_t) juce::jlimit (0, (int) all.size() - 1, c[n].target)].name.toUpperCase();
+    };
+    const int labelWidth = (int) r.getWidth() / 2 - 10;
     g.setFont (juce::Font (juce::FontOptions (11.0f)).boldened());
     g.setColour (magenta.withAlpha (0.75f));
-    g.drawText (juce::String ("1 > ") + targetNames[juce::jlimit (0, 16, c[0].target)],
-                (int) r.getX() + 6, (int) r.getY() + 3, 84, 11, juce::Justification::centredLeft);
+    g.drawText (juce::String ("1 > ") + targetName (0),
+                (int) r.getX() + 6, (int) r.getY() + 3, labelWidth, 11, juce::Justification::centredLeft);
     g.setColour (cyan.withAlpha (0.75f));
-    g.drawText (juce::String ("2 > ") + targetNames[juce::jlimit (0, 16, c[1].target)],
-                (int) r.getRight() - 90, (int) r.getY() + 3, 84, 11, juce::Justification::centredRight);
+    g.drawText (juce::String ("2 > ") + targetName (1),
+                (int) r.getRight() - 6 - labelWidth, (int) r.getY() + 3, labelWidth, 11, juce::Justification::centredRight);
 }
 
 void LfoPanel::paint (juce::Graphics& g)
