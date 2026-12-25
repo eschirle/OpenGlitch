@@ -605,7 +605,7 @@ private:
     }
     static double quantise (double v, const Settings& s) noexcept
     {
-        if (s.lofiBits >= 13.0)
+        if (s.lofiBits >= 15.5) // 16: as it comes
             return v;
         if (s.lofiUnsigned) // steps from the bottom up: silence lands between two of them
         {

@@ -1483,8 +1483,9 @@ TEST_CASE ("versions: the A/B switch hides for effects with one version", "[host
     REQUIRE (h.proc.apvts.getParameter ("fx3_engine") == nullptr);
     REQUIRE (h.proc.apvts.getParameter ("fx4_engine") == nullptr);
     REQUIRE (h.proc.apvts.getParameter ("fx5_engine") == nullptr);
+    REQUIRE (h.proc.apvts.getParameter ("fx6_engine") == nullptr);
     EffectPanel panel (h.proc.apvts);
-    for (int effect : { 1, 2, 3, 4, 5, 6, 1, 9 })
+    for (int effect : { 1, 2, 3, 4, 5, 6, 7, 1, 9 })
     {
         INFO ("effect " << effect);
         panel.setEffect (effect);
@@ -1652,6 +1653,34 @@ TEST_CASE ("modulator: MORE swaps in the extra knobs and keeps FREQ and FREQ MOD
     REQUIRE (enabled ("g2_mod_release"));
 }
 
+TEST_CASE ("crusher: FREQ and BITS up front, frequency modulation behind MORE", "[host][ui]")
+{
+    Harness h;
+    EffectPanel panel (h.proc.apvts);
+    auto visible = [&] (const char* id) { return panel.findChildWithID (id)->isVisible(); };
+    auto enabled = [&] (const char* id) { return panel.findChildWithID (id)->isEnabled(); };
+    auto* more = dynamic_cast<juce::Button*> (panel.findChildWithID ("moreControls"));
+    panel.setEffect (6);
+    REQUIRE (more->isVisible());
+    for (bool showingMore : { false, true, false })
+    {
+        REQUIRE (visible ("g2_lofi_freq"));
+        REQUIRE (visible ("g2_lofi_bits") == ! showingMore);
+        for (auto* id : { "g2_lofi_fm", "g2_lofi_attack", "g2_lofi_release" })
+            REQUIRE (visible (id) == showingMore);
+        more->onClick();
+    }
+    REQUIRE_FALSE (enabled ("g2_lofi_attack"));
+    h.setParam ("g2_lofi_fm", 3000.0f);
+    REQUIRE (enabled ("g2_lofi_attack"));
+
+    REQUIRE (juce::roundToInt (h.proc.apvts.getRawParameterValue ("g2_lofi_freq")->load()) == 4000);
+    auto* bits = h.proc.apvts.getParameter ("g2_lofi_bits");
+    REQUIRE (juce::roundToInt (bits->convertFrom0to1 (0.0f)) == 1);
+    REQUIRE (juce::roundToInt (bits->convertFrom0to1 (bits->getDefaultValue())) == 8);
+    REQUIRE (juce::roundToInt (bits->convertFrom0to1 (1.0f)) == 16);
+}
+
 TEST_CASE ("modulator: SYNC follows the tempo and the meter, loudest on the beat", "[host][modulator]")
 {
     // The gain the ring modulator applies, against the cosine it should be.
@@ -1719,7 +1748,7 @@ TEST_CASE ("versions: chaos plays both versions, and the choice is saved", "[hos
     Harness other;
     other.proc.setStateInformation (state.getData(), (int) state.getSize());
     REQUIRE_FALSE (other.proc.usesGlitch2 (9));
-    REQUIRE (other.proc.usesGlitch2 (6));
+    REQUIRE (other.proc.usesGlitch2 (7));
     REQUIRE (std::abs (other.proc.apvts.getRawParameterValue ("g2_retrig_decay")->load() - 0.4f) < 0.001f);
 }
 
@@ -1927,8 +1956,7 @@ std::vector<ParityScenario> parityScenarios()
     {
         h.useOpenGlitch();
         for (const auto& [id, value] : std::initializer_list<std::pair<const char*, float>> {
-                 { "fx_crush_rate", 2500.0f },
-                 { "fx_crush_drive", 2.0f }, { "fx_crush_bits", 16.0f }, { "fx_gate_rate", 4.0f },
+                 { "fx_gate_rate", 4.0f },
                  { "fx_delay_div", 0.75f }, { "fx_delay_feedback", 0.55f }, { "fx_stretch_speed", 0.5f } })
             h.setParam (id, value);
         for (int n = 1; n <= 9; ++n)

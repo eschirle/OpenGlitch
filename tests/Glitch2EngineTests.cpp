@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <memory>
+#include <set>
 #include <vector>
 
 #include "Glitch2Engine.h"
@@ -452,7 +453,7 @@ TEST_CASE ("glitch2: extreme settings stay finite at every sample rate", "[glitc
                 s.retrigStart = s.retrigEnd = s.gateStep = s.delayTime = s.revLength = e > 0 ? 1.5 : 4.0 / 384.0;
                 s.shufSize = e > 0 ? 1.5 : 4.0 / 384.0;
                 s.shufRange = e > 0 ? 8.0 : 1.0;
-                s.lofiBits = 1.0 + 12.0 * e;
+                s.lofiBits = 1.0 + 15.0 * e;
                 s.lofiUnsigned = extreme == 0;
                 s.revBounce = extreme == 0;
                 s.delayFeedback = s.delaySend = s.delaySlew = e;
@@ -476,6 +477,49 @@ TEST_CASE ("glitch2: extreme settings stay finite at every sample rate", "[glitc
                 }
                 REQUIRE (most < 100.0f);
             }
+}
+
+TEST_CASE ("glitch2: crusher's bits set how many levels there are, and 16 is clean", "[glitch2]")
+{
+    auto levels = [] (double bits, bool isUnsigned)
+    {
+        Rig rig;
+        rig.settings.lofiFreq = 22050.0;
+        rig.settings.lofiBits = bits;
+        rig.settings.lofiUnsigned = isUnsigned;
+        rig.engine->trigger (6, 48000.0, 0);
+        const auto out = rig.run (48000, [] (int i) { return 0.999f * std::sin (0.01f * (float) i); });
+        std::set<float> distinct (out[0].begin() + 100, out[0].end());
+        for (float v : distinct)
+            REQUIRE (std::abs (v) <= 1.001f);
+        return distinct.size();
+    };
+    REQUIRE (levels (2.0, false) == 5); // -1, -0.5, 0, 0.5, 1
+    REQUIRE (levels (2.0, true) == 4);  // no zero
+    size_t fewer = 0;
+    for (double bits : { 1.0, 4.0, 8.0, 12.0 })
+    {
+        REQUIRE (levels (bits, false) > fewer);
+        fewer = levels (bits, false);
+    }
+    // Above 12, against the held but unquantised input.
+    for (bool isUnsigned : { false, true })
+        for (double bits : { 13.0, 14.0, 15.0, 15.4, 15.6, 16.0 })
+        {
+            INFO ("bits " << bits << " unsigned " << isUnsigned);
+            Rig rig, clean;
+            for (auto* r : { &rig, &clean })
+            {
+                r->settings.lofiBits = r == &rig ? bits : 16.0;
+                r->settings.lofiUnsigned = isUnsigned;
+                r->engine->trigger (6, 24000.0, 0);
+            }
+            const auto a = rig.run (24000, tone)[0], b = clean.run (24000, tone)[0];
+            float most = 0.0f;
+            for (size_t i = 0; i < a.size(); ++i)
+                most = std::max (most, std::abs (a[i] - b[i]));
+            REQUIRE (most < 0.0003f); // half a step at 13 bits, with room
+        }
 }
 
 TEST_CASE ("glitch2: time lists run from long to short", "[glitch2]")

@@ -69,11 +69,11 @@ public:
     float getOutputPeak (int index) const noexcept { return outputPeaks[(size_t) index & 255]; }
     int getOutputPeakIndex() const noexcept { return outputPeakIndex.load (std::memory_order_relaxed); }
 
-    // Effects from Crusher (6) on come in two versions for A/B comparison,
+    // Effects from Gater (7) on come in two versions for A/B comparison,
     // picked by their "fxN_engine" parameter: the Pd one, or the Glitch 2 one
     // (the default; see Glitch2Engine.h). Switching while the effect plays
-    // restarts it. The first five only have the C++ version.
-    static constexpr int firstWithTwoVersions = 6;
+    // restarts it. The first six only have the C++ version.
+    static constexpr int firstWithTwoVersions = 7;
     bool usesGlitch2 (int effect) const noexcept
     {
         if (effect < firstWithTwoVersions)

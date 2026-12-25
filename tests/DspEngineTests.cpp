@@ -297,9 +297,9 @@ TEST_CASE ("master: drive mix, resonance and filter mix are live", "[dsp][master
     REQUIRE (rms (hpBypassed) > rms (clean) * 0.8f);
 }
 
-TEST_CASE ("effects 1 to 5: the patch plays them dry, as JUCE plays the effects", "[dsp][fx]")
+TEST_CASE ("effects 1 to 6: the patch plays them dry, as JUCE plays the effects", "[dsp][fx]")
 {
-    for (float effect : { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f })
+    for (float effect : { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f })
     {
         HeavyHarness dry, wet;
         dry.setAllSteps (0.0f);
@@ -317,10 +317,8 @@ TEST_CASE ("smoothing: block-rate parameter jumps stay bounded", "[dsp][fx]")
         const char* param;
         float fx, lo, hi, factor;
     };
-    // Drive toggles below the clipper knee so the zipper isn't saturated away;
-    // the gater's edges are inherently steep, so its bound is only a smoke check.
+    // The gater's edges are inherently steep, so its bound is only a smoke check.
     const Site sites[] = {
-        { "fx_crush_drive", 6.0f, 1.0f, 1.9f, 1.5f },
         { "fx_delay_feedback", 8.0f, 0.0f, 0.95f, 1.5f },
         { "fx_gate_duty", 7.0f, 0.05f, 0.95f, 3.0f },
     };
@@ -342,7 +340,6 @@ TEST_CASE ("smoothing: block-rate parameter jumps stay bounded", "[dsp][fx]")
                 HeavyHarness h;
                 h.set ("host_playing", 1.0f);
                 h.setAllSteps (s.fx);
-                h.set ("fx_crush_rate", 20000.0f);
                 h.set (s.param, s.hi);
                 h.run (0.5);
                 std::vector<float> out;
@@ -382,39 +379,6 @@ TEST_CASE ("seed: fixed seed reproduces chaos", "[dsp][seq]")
     REQUIRE (allFinite (a));
     REQUIRE (maxDiff (a, b) < 1e-6f);
     REQUIRE (maxDiff (a, c) > 0.01f);
-}
-
-TEST_CASE ("crusher: bit depth limits distinct output levels", "[dsp][fx]")
-{
-    auto clusters = [] (const std::vector<float>& v)
-    {
-        std::set<long> distinct;
-        for (float x : v)
-            distinct.insert (std::lround (x * 100.0f));
-        return distinct.size();
-    };
-
-    // The harness has no JUCE wrapper, so push the Pd-side level count
-    // (2^(bits-1)) that pushChangedParameters derives from fx_crush_bits.
-    auto runLevels = [] (float levels)
-    {
-        HeavyHarness h;
-        h.set ("host_playing", 1.0f);
-        h.setAllSteps (6.0f);
-        h.set ("fx_crush_drive", 1.0f);
-        h.set ("fx_crush_rate", 20000.0f);
-        h.set ("master_filter_mix", 0.0f); // keep the master IIR from smearing the grid
-        h.set ("fx_crush_level", levels);
-        h.run (0.5);
-        return h.run (1.0);
-    };
-
-    auto crushed = runLevels (2.0f);     // bits 2
-    auto clean = runLevels (32768.0f);   // bits 16, transparent
-    REQUIRE (allFinite (crushed));
-    REQUIRE (clusters (crushed) <= 5);   // 2^bits + 1 levels at most
-    REQUIRE (clusters (clean) > 50);
-    REQUIRE (maxDiff (crushed, clean) > 0.05f);
 }
 
 TEST_CASE ("delay: echoes ring past the step and decay", "[dsp][fx]")
@@ -458,15 +422,14 @@ TEST_CASE ("delay: echoes ring past the step and decay", "[dsp][fx]")
 
 TEST_CASE ("gates: equal-power crossfade between correlated steps", "[dsp][fx]")
 {
-    // Dry and a transparent crusher (drive 1, 20kHz rate, 16 bits) carry
-    // near-identical audio, so the sqrt fade law shows as a ~sqrt(2) envelope
+    // Dry and the stretcher at full speed carry near-identical
+    // audio, so the sqrt fade law shows as a ~sqrt(2) envelope
     // bump at the crossfade midpoint. Linear gates would stay flat at 1.
     HeavyHarness h;
     h.set ("host_playing", 0.0f);
     h.setAllSteps (0.0f);
-    h.set ("step_2", 6.0f);
-    h.set ("fx_crush_drive", 1.0f);
-    h.set ("fx_crush_rate", 20000.0f);
+    h.set ("step_2", 9.0f);
+    h.set ("fx_stretch_speed", 1.0f);
     h.run (0.5);
 
     float worstBump = 1.0f;
@@ -474,7 +437,7 @@ TEST_CASE ("gates: equal-power crossfade between correlated steps", "[dsp][fx]")
     for (int t = 0; t < 16; ++t)
     {
         h.set ("glitch_spansteps", 1.0f);
-        h.tick (t % 2); // alternate dry <-> crusher
+        h.tick (t % 2); // alternate dry <-> stretcher
         auto o = h.run (0.125);
         if (t < 2)
             continue; // let the alternation establish itself

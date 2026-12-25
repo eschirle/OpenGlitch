@@ -128,11 +128,11 @@ static std::unique_ptr<juce::AudioProcessorParameterGroup> createGlitch2Group (c
     group->addChild (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID ("g2_rev_bounce", 1), "G2 Reverse Bounce", false));
 
-    number ("g2_lofi_freq", "Lofi Frequency", 1.0f, 22050.0f, 11025.0f, 2500.0f, "Hz", 0);
-    number ("g2_lofi_bits", "Lofi Bits", 1.0f, 13.0f, 8.0f, 0.0f, "bits", 1);
-    choice ("g2_lofi_type", "Lofi Type", { "Signed", "Unsigned" }, 0);
-    number ("g2_lofi_fm", "Lofi FM Depth", -10000.0f, 10000.0f, 0.0f, -10000.0f, "Hz", 0);
-    followerTimes ("g2_lofi_attack", "g2_lofi_release", "Lofi");
+    number ("g2_lofi_freq", "Crush Frequency", 1.0f, 22050.0f, 4000.0f, 2500.0f, "Hz", 0); // Glitch 2 itself: 11025
+    group->addChild (makeInt ("g2_lofi_bits", "G2 Crush Bits", 1, 16, 8, "bits")); // Glitch 2 itself: 1 to 13
+    choice ("g2_lofi_type", "Crush Type", { "Signed", "Unsigned" }, 0);
+    number ("g2_lofi_fm", "Crush FM Depth", -10000.0f, 10000.0f, 0.0f, -10000.0f, "Hz", 0);
+    followerTimes ("g2_lofi_attack", "g2_lofi_release", "Crush");
 
     percent ("g2_gate_smooth", "Gate Smoothing", 0.05f);
     note ("g2_gate_step", "Gate Step Time", glitch2::stepNotes(), "1/32");
@@ -243,9 +243,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::cr
     // Defaults match the Glitch 2 versions where the controls allow, so
     // switching between the two starts from a similar sound.
     auto effects = std::make_unique<juce::AudioProcessorParameterGroup> ("effects", "Effects", "|");
-    effects->addChild (makeHz ("fx_crush_rate", "Crush Rate", 200.0f, 20000.0f, 11025.0f, 2500.0f));
-    effects->addChild (makeFloat ("fx_crush_drive", "Crush Drive", 1.0f, 10.0f, 1.0f, 0.0f, "x"));
-    effects->addChild (makeInt ("fx_crush_bits", "Crush Bits", 1, 16, 8, "bits"));
     effects->addChild (makeInt ("fx_gate_rate", "Gate Rate", 1, 16, 1, "per step"));
     effects->addChild (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID ("fx_gate_duty", 1), "Gate Duty",
@@ -294,8 +291,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenGlitchAudioProcessor::cr
 
     const juce::StringArray shapes { "Sine", "Triangle", "Saw", "Square", "Random" };
     const juce::StringArray rates { "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars", "4 bars" };
-    const juce::StringArray targets1 { "Off", "Chaos", "Crush Bits", "Crush Drive",
-                                       "Crush Rate", "Delay Feedback", "Drive",
+    const juce::StringArray targets1 { "Off", "Chaos", "Crush Bits", "Crush Rate",
+                                       "Delay Feedback", "Drive",
                                        "Filter Freq", "Gate Duty", "Gate Rate",
                                        "Mod Freq", "Retrig Pitch", "Retrig Rate",
                                        "Stretch Speed" };
@@ -347,7 +344,7 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
 
     static const char* const linkedIds[] = {
         "seq_chaos", "seq_length", "seq_swing", "seq_declick", "seq_stepenv", "seq_seed",
-        "fx_crush_rate", "fx_crush_drive", "fx_gate_rate", "fx_gate_duty",
+        "fx_gate_rate", "fx_gate_duty",
         "fx_delay_div", "fx_delay_feedback", "fx_stretch_speed",
         "master_drive", "master_drive_mix", "master_lowpass", "master_filter_type",
         "master_reso", "master_filter_mix", "master_mix", "bypass"
@@ -360,20 +357,13 @@ OpenGlitchAudioProcessor::OpenGlitchAudioProcessor()
         paramLinks.push_back ({ hv_stringToHash (id), raw, std::numeric_limits<float>::quiet_NaN() });
     }
 
-    // Crush bit depth: the knob is in bits, but Pd receives the quantiser
-    // level count 2^(bits-1) on the plain fx_crush_level receiver.
-    paramLinks.push_back ({ hv_stringToHash ("fx_crush_level"),
-                            apvts.getRawParameterValue ("fx_crush_bits"),
-                            std::numeric_limits<float>::quiet_NaN() });
-
     // LFO wiring: which pushed receivers can be modulated, and the LFO params.
     static const std::pair<const char*, int> modTargets[] = {
         { "master_lowpass", lfo::filterFreq }, { "master_drive", lfo::drive },
         { "seq_chaos", lfo::chaos },
         { "fx_gate_duty", lfo::gateDuty },
-        { "fx_crush_rate", lfo::crushRate },   { "fx_crush_drive", lfo::crushDrive },
         { "fx_delay_feedback", lfo::delayFeedback }, { "fx_stretch_speed", lfo::stretchSpeed },
-        { "fx_gate_rate", lfo::gateRate },     { "fx_crush_level", lfo::crushBits },
+        { "fx_gate_rate", lfo::gateRate },
     };
     for (auto& link : paramLinks)
         for (const auto& [id, target] : modTargets)
@@ -545,7 +535,7 @@ void OpenGlitchAudioProcessor::randomizeFxKnobs()
     auto rng = makeSeededRng (seedRaw, dicePressCount);
 
     juce::StringArray ids { "fx_mod_sync",
-                            "fx_crush_rate", "fx_crush_drive", "fx_gate_rate", "fx_gate_duty",
+                            "fx_gate_rate", "fx_gate_duty",
                             "fx_delay_div", "fx_delay_feedback", "fx_stretch_speed" };
     static const char* const postIds[] = { "post_mode", "post_freq", "pan", "mix", "gain" };
     for (int n = 1; n <= 9; ++n)
@@ -1227,7 +1217,7 @@ void OpenGlitchAudioProcessor::updateG2Settings()
     s.revLength = beats (revLength, glitch2::reverseNotes());
     s.revBounce = index (revBounce) == 1;
     s.lofiFreq = modulated (lofiFreq, lfo::crushRate, 1.0, 22050.0);
-    s.lofiBits = modulated (lofiBits, lfo::crushBits, 1.0, 13.0);
+    s.lofiBits = modulated (lofiBits, lfo::crushBits, 1.0, 16.0);
     s.lofiUnsigned = index (lofiType) == 1;
     s.lofiFm = value (lofiFm);
     s.lofiAttack = value (lofiAttack);
@@ -1309,11 +1299,6 @@ void OpenGlitchAudioProcessor::pushChangedParameters()
             chaosNow = v;
             v = 0.0f; // the patch must not roll its own
         }
-
-        // The bits knob (possibly LFO-modulated above) becomes the quantiser
-        // level count Pd actually consumes.
-        if (link.modTarget == lfo::crushBits)
-            v = std::exp2 (std::round (v) - 1.0f);
 
         if (! juce::exactlyEqual (v, link.lastSent)) // NaN sentinel compares unequal, forcing the first send
         {

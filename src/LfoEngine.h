@@ -15,7 +15,7 @@ enum Shape { sine = 0, triangle, saw, square, random };
 // Parameter targets are alphabetical by display name so related effect
 // controls group together in the selector; the choice index must equal the
 // enum value.
-enum Target { off = 0, chaos, crushBits, crushDrive, crushRate, delayFeedback,
+enum Target { off = 0, chaos, crushBits, crushRate, delayFeedback,
               drive, filterFreq, gateDuty, gateRate, modFreq, retrigPitch,
               retrigRate, stretchSpeed,
               lfo1Rate, lfo1Depth, numTargets };
@@ -58,7 +58,6 @@ inline float applyMod (int target, float base, double c)
         case retrigPitch:   return std::clamp (base * (float) std::exp2 (c), 0.25f, 2.0f);
         case gateDuty:      return std::clamp (base + 0.45f * (float) c, 0.05f, 0.95f);
         case crushRate:     return std::clamp (base * (float) std::exp2 (3.0 * c), 200.0f, 20000.0f);
-        case crushDrive:    return std::clamp (base + 4.5f * (float) c, 1.0f, 10.0f);
         case delayFeedback: return std::clamp (base + 0.5f * (float) c, 0.0f, 0.95f);
         case stretchSpeed:  return std::clamp (base + 0.45f * (float) c, 0.1f, 1.0f);
         case retrigRate:    return std::clamp (base * (float) std::exp2 (c), 0.5f, 2.0f); // a speed: 1 = as set

@@ -61,7 +61,7 @@ static const char* effectBlurb (int effectIndex)
         case 3: return "Repeats the start of the region. Glide the length or shift the pitch for stutters.";
         case 4: return "Plays recent slices in a random order.";
         case 5: return "Plays the audio from just before the region backwards.";
-        case 6: return "Decimates the sample rate and bit depth, then drives the wreckage into a hard clip.";
+        case 6: return "Lo-fi sampler: lowers the sample rate and the bit depth.";
         case 7: return "Chops the step into rhythmic slices. Duty sets the size of the holes.";
         case 8: return "Tempo-synced echo with damped feedback. Time is measured in steps.";
         case 9: return "Drags the step at reduced speed, tape-style. Half speed is an octave down.";
@@ -73,7 +73,6 @@ static const char* glitch2Blurb (int effectIndex)
 {
     switch (effectIndex)
     {
-        case 6: return "Lo-fi sampler: lower sample rate and bit depth. FM lets the input level push the rate.";
         case 7: return "Steps through the levels you draw, gliding between them.";
         case 8: return "Echoes with a gliding time. They stop with the region, so it needs one longer than TIME.";
         case 9: return "Slows time with short grains and keeps the pitch.";
@@ -2222,12 +2221,6 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     blurb.setColour (juce::Label::textColourId, textDim);
     addAndMakeVisible (blurb);
 
-    knobsForEffect[6] = { addKnob (state, "fx_crush_rate", "RATE",
-                                   "Sample-rate decimation target."),
-                          addKnob (state, "fx_crush_drive", "DRIVE",
-                                   "Pushes the wreckage into a hard clip."),
-                          addKnob (state, "fx_crush_bits", "BITS",
-                                   "Bit depth. 16 is transparent; low values chew the signal.") };
     knobsForEffect[7] = { addKnob (state, "fx_gate_rate", "RATE",
                                    "Chops per step."),
                           addKnob (state, "fx_gate_duty", "DUTY",
@@ -2304,11 +2297,12 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     bounceButton.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
     addChildComponent (bounceButton);
     bounceAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, "g2_rev_bounce", bounceButton);
-    knobsForGlitch2[6] = { knob ("g2_lofi_freq", "FREQ", "Sample rate, with no smoothing or anti-aliasing."),
-                           knob ("g2_lofi_bits", "BITS", "Bit depth. 13 leaves it alone."),
-                           knob ("g2_lofi_fm", "FM", "How far the input level pushes FREQ up or down."),
-                           knob ("g2_lofi_attack", "ATTACK", envTips[0]),
-                           knob ("g2_lofi_release", "RELEASE", envTips[1]) };
+    auto* lofiFreq = knob ("g2_lofi_freq", "FREQ", "Sample rate. Lower is rougher, with no smoothing or anti-aliasing.");
+    auto* lofiAttack = knob ("g2_lofi_attack", "ATTACK", "How quickly FREQ MOD reacts when the input gets louder.");
+    auto* lofiRelease = knob ("g2_lofi_release", "RELEASE", "How quickly FREQ MOD lets go when the input gets quieter.");
+    knobsForGlitch2[6] = { lofiFreq, knob ("g2_lofi_bits", "BITS", "Bit depth. 16 leaves it alone.") };
+    moreKnobs[6] = { lofiFreq, knob ("g2_lofi_fm", "FREQ MOD", "How far the input level pushes FREQ up or down."), lofiAttack, lofiRelease };
+    grayOutUnless ("g2_lofi_fm", { lofiAttack, lofiRelease }, [] (float fm) { return std::abs (fm) >= 0.5f; }); // shows as 0
     selectorForGlitch2[6] = addSelector ("g2_lofi_type", "TYPE", "Signed has a true zero; Unsigned doesn't, so quiet parts buzz.");
     knobsForGlitch2[7] = { knob ("g2_gate_step", "STEP", "Length of one step."),
                            knob ("g2_gate_steps", "STEPS", "How many steps before the levels repeat."),
