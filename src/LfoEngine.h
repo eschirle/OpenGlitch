@@ -9,16 +9,29 @@ namespace lfo
 {
 enum Shape { sine = 0, triangle, saw, square, random };
 
-// Modulation destinations. lfo1Rate/lfo1Depth are only reachable from LFO 2 —
-// that's the derivative, LFO-into-LFO behaviour — and must stay last so
-// "every target below lfo1Rate is a parameter target" holds.
-// Parameter targets are alphabetical by display name so related effect
-// controls group together in the selector; the choice index must equal the
-// enum value.
-enum Target { off = 0, chaos, crushBits, crushDrive, crushRate, delayFeedback,
-              drive, filterFreq, gateDuty, gateRate, modFreq, retrigPitch,
-              retrigRate, stretchSpeed, tapestopSpeed,
-              lfo1Rate, lfo1Depth, numTargets };
+// Modulation destinations, in the order of the target menu: the master section,
+// then each effect's own knobs followed by its five output knobs. The choice
+// index equals the enum value, and OpenGlitchAudioProcessor::lfoTargets() has
+// the names. lfo1Rate/lfo1Depth are only reachable from LFO 2 (that's the
+// derivative, LFO-into-LFO behaviour) and must stay last so "every target
+// below lfo1Rate is a parameter target" holds.
+enum Output { outFreq = 0, outPan, outMix, outGain, outSweep, numOutputs };
+enum Target
+{
+    off = 0,
+    chaos, drive, driveMix, resonance, filterFreq, filterMix, masterSweep, smooth, stepEnv, masterMix, volume,
+    tapeDown, tapeUp, tapeOut,
+    modFreq = tapeOut + numOutputs, modDepth, modFm, modOsc, modSpread, modAttack, modRelease, modOut,
+    retrigInitial = modOut + numOutputs, retrigFinal, retrigGlide, retrigDecay, retrigPitch, retrigOut,
+    shuffleSize = retrigOut + numOutputs, shuffleRange, shuffleReverse, shuffleOut,
+    reverseLength = shuffleOut + numOutputs, reverseOut,
+    crushFreq = reverseOut + numOutputs, crushBits, crushFm, crushAttack, crushRelease, crushOut,
+    gateStep = crushOut + numOutputs, gateSmooth, gateDuty, gateOut,
+    delayTime = gateOut + numOutputs, delayFeedback, delayOut,
+    stretchSpeed = delayOut + numOutputs, stretchGrain, stretchSmooth, stretchGm, stretchAttack, stretchRelease, stretchOut,
+    lfo1Rate = stretchOut + numOutputs, lfo1Depth, numTargets
+};
+constexpr int outputsOf[9] = { tapeOut, modOut, retrigOut, shuffleOut, reverseOut, crushOut, gateOut, delayOut, stretchOut };
 
 // 16th-note steps per LFO cycle, indexed by the rate choice parameter
 // (1/16 ... 1/2, then 1, 2 and 4 bars of the session's meter).
@@ -44,9 +57,21 @@ inline double shapeValue (int shape, double phase, double heldRandom)
     }
 }
 
+// Targets with a range of their own, in applyMod. The rest move by up to half
+// of the knob's travel either way, and note lengths by lengthFactor.
+inline bool hasOwnRange (int target)
+{
+    switch (target)
+    {
+        case filterFreq: case drive: case chaos: case modFreq: case retrigPitch: case gateDuty:
+        case crushFreq: case crushBits: case delayFeedback: return true;
+        default: return false;
+    }
+}
+
 // Combine a bipolar contribution c (already depth-scaled) with a parameter's
 // base value. Frequency-ish targets are exponential (octaves), the rest are
-// linear offsets, all clamped to the parameter's Pd range.
+// linear offsets, all clamped to the parameter's range.
 inline float applyMod (int target, float base, double c)
 {
     switch (target)
@@ -54,20 +79,19 @@ inline float applyMod (int target, float base, double c)
         case filterFreq:    return std::clamp (base * (float) std::exp2 (3.0 * c), 100.0f, 20000.0f);
         case drive:         return std::clamp (base + 4.0f * (float) c, 1.0f, 10.0f);
         case chaos:         return std::clamp (base + (float) c, 0.0f, 1.0f);
-        case modFreq:       return std::clamp (base * (float) std::exp2 (3.0 * c), 1.0f, 4000.0f);
+        case modFreq:       return std::clamp (base * (float) std::exp2 (3.0 * c), 1.0f, 5000.0f);
         case retrigPitch:   return std::clamp (base * (float) std::exp2 (c), 0.25f, 2.0f);
         case gateDuty:      return std::clamp (base + 0.45f * (float) c, 0.05f, 0.95f);
-        case crushRate:     return std::clamp (base * (float) std::exp2 (3.0 * c), 200.0f, 20000.0f);
-        case crushDrive:    return std::clamp (base + 4.5f * (float) c, 1.0f, 10.0f);
-        case delayFeedback: return std::clamp (base + 0.5f * (float) c, 0.0f, 0.95f);
-        case stretchSpeed:  return std::clamp (base + 0.45f * (float) c, 0.1f, 1.0f);
-        case tapestopSpeed: return std::clamp (base * (float) std::exp2 (c), 0.1f, 4.0f);
-        case retrigRate:    return std::clamp (base + 3.5f * (float) c, 1.0f, 8.0f);
-        case gateRate:      return std::clamp (base + 7.5f * (float) c, 1.0f, 16.0f);
+        case crushFreq:     return std::clamp (base * (float) std::exp2 (3.0 * c), 1.0f, 22050.0f);
         case crushBits:     return std::clamp (base + 7.5f * (float) c, 1.0f, 16.0f);
+        case delayFeedback: return std::clamp (base + 0.5f * (float) c, 0.0f, 0.95f);
         default:            return base;
     }
 }
+
+// Note lengths move without steps, between half and double. Up is shorter,
+// the way their knobs turn.
+inline double lengthFactor (double c) { return std::exp2 (-std::clamp (c, -1.0, 1.0)); }
 
 // Per-step filter sweep envelopes (the original's waveform-button row):
 // unipolar 0..1 over the step/span phase, scaled into octaves by the caller.

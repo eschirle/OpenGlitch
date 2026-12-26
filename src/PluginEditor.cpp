@@ -56,18 +56,19 @@ static const char* effectBlurb (int effectIndex)
 {
     switch (effectIndex)
     {
-        case 1: return "Winds the tape down to a dead stop across the step. Below 1x it stops early, then sucks backwards.";
-        case 2: return "Ring-modulates the input. Slow frequencies tremolo, fast ones turn drums into robot bells.";
-        case 3: return "Loops the first slice of the step. Detune the pitch for stutter arpeggios.";
-        case 4: return "Swaps this step for a randomly chosen earlier one. Range sets how far back it digs.";
-        case 5: return "Plays the last moments backwards. Split LEFT and RIGHT for ping-pong reversals.";
-        case 6: return "Decimates the sample rate and bit depth, then drives the wreckage into a hard clip.";
-        case 7: return "Chops the step into rhythmic slices. Duty sets the size of the holes.";
-        case 8: return "Tempo-synced echo with damped feedback. Time is measured in steps.";
-        case 9: return "Drags the step at reduced speed, tape-style. Half speed is an octave down.";
+        case 1: return "Slows the tape to a stop, like pulling the plug on a turntable.";
+        case 2: return "Ring modulator: slow frequencies pulse, fast ones turn drums into robot bells.";
+        case 3: return "Repeats the start of the region. Glide the length or shift the pitch for stutters.";
+        case 4: return "Plays recent slices in a random order.";
+        case 5: return "Plays the audio from just before the region backwards.";
+        case 6: return "Lo-fi sampler: lowers the sample rate and the bit depth.";
+        case 7: return "Chops the sound on and off in time with the beat.";
+        case 8: return "Echoes in time with the beat. The last ones ring on softly after the region.";
+        case 9: return "Slows time down. Turn off KEEP PITCH to slow it like tape, pitch and all.";
         default: return "Untouched audio. Drop an effect onto the timeline to glitch this spot.";
     }
 }
+
 } // namespace glitch
 
 // ---------------------------------------------------------------------------
@@ -2125,6 +2126,22 @@ void SequencerBar::paint (juce::Graphics& g)
 // ---------------------------------------------------------------------------
 // EffectPanel
 // ---------------------------------------------------------------------------
+void LinkButton::paintButton (juce::Graphics& g, bool highlighted, bool)
+{
+    const bool on = getToggleState();
+    const auto c = getLocalBounds().toFloat().getCentre();
+    const auto turn = juce::AffineTransform::rotation (-juce::MathConstants<float>::pi / 4.0f, c.x, c.y);
+    g.setColour (on ? colour : glitch::palette::textDim.withAlpha (highlighted ? 1.0f : 0.6f));
+    // Two links: overlapping while on, pulled apart while off.
+    const float w = 10.0f, h = 6.5f, offset = on ? 3.6f : 6.2f;
+    for (float side : { -1.0f, 1.0f })
+    {
+        juce::Path link;
+        link.addRoundedRectangle (c.x + side * offset - w * 0.5f, c.y - h * 0.5f, w, h, h * 0.5f);
+        g.strokePath (link, juce::PathStrokeType (1.8f), turn);
+    }
+}
+
 EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     : stateRef (state)
 {
@@ -2136,53 +2153,95 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     blurb.setColour (juce::Label::textColourId, textDim);
     addAndMakeVisible (blurb);
 
-    knobsForEffect[1] = { addKnob (state, "fx_tapestop_speed", "SPEED",
-                                   "Wind-down speed in step lengths. Below 1x the tape stops early, then sucks backwards.") };
-    knobsForEffect[2] = { addKnob (state, "fx_mod_freq", "FREQUENCY",
-                                   "Ring-mod carrier. Slow is tremolo, fast turns drums into robot bells.") };
-    knobsForEffect[3] = { addKnob (state, "fx_retrigger_rate", "SLICES",
-                                   "How many slices of the step get looped."),
-                          addKnob (state, "fx_retrigger_pitch", "PITCH",
-                                   "Pitch of each repeat. Detune it for stutter arpeggios.") };
-    knobsForEffect[4] = { addKnob (state, "fx_shuffle_range", "RANGE",
-                                   "How many steps back the shuffler may dig.") };
-    knobsForEffect[5] = { addKnob (state, "fx_rev_left", "LEFT",
-                                   "How much of the left channel plays reversed."),
-                          addKnob (state, "fx_rev_right", "RIGHT",
-                                   "How much of the right channel plays reversed. Split them for ping-pong reversals.") };
-    knobsForEffect[6] = { addKnob (state, "fx_crush_rate", "RATE",
-                                   "Sample-rate decimation target."),
-                          addKnob (state, "fx_crush_drive", "DRIVE",
-                                   "Pushes the wreckage into a hard clip."),
-                          addKnob (state, "fx_crush_bits", "BITS",
-                                   "Bit depth. 16 is transparent; low values chew the signal.") };
-    knobsForEffect[7] = { addKnob (state, "fx_gate_rate", "RATE",
-                                   "Chops per step."),
-                          addKnob (state, "fx_gate_duty", "DUTY",
-                                   "Size of the holes the gate cuts.") };
-    knobsForEffect[8] = { addKnob (state, "fx_delay_div", "TIME",
-                                   "Echo time in step lengths."),
-                          addKnob (state, "fx_delay_feedback", "FEEDBACK",
-                                   "Echo regeneration (damped).") };
-    knobsForEffect[9] = { addKnob (state, "fx_stretch_speed", "SPEED",
-                                   "Playback speed. Half speed is an octave down.") };
-
-    // The modulator gets a tempo-sync selector next to its frequency knob.
-    if (auto* syncParam = dynamic_cast<juce::AudioParameterChoice*> (
-            state.getParameter ("fx_mod_sync")))
+    auto knob = [&] (const char* id, const char* name, const char* tip) { return addKnob (state, id, name, tip); };
+    knobsForEffect[1] = { knob ("g2_tape_down", "SLOW DOWN", "How long the tape takes to stop. Region = the whole region."),
+                           knob ("g2_tape_up", "SPEED UP", "How long it takes to get back to speed. Not used when PLAY MODE is Stop.") };
+    selectorForEffect[1] = addSelector ("g2_tape_mode", "PLAY MODE", "What the tape does. Stop/Start and Start/Stop keep cycling.");
+    auto* modFreq = knob ("g2_mod_freq", "FREQ", "Oscillator frequency. Slow is tremolo, fast turns drums into robot bells.");
+    auto* modFm = knob ("g2_mod_fm", "FREQ MOD", "How far the input level pushes the frequency up or down. MORE has its ATTACK and RELEASE.");
+    auto* modAttack = knob ("g2_mod_attack", "ATTACK", "How quickly FREQ MOD reacts when the input gets louder.");
+    auto* modRelease = knob ("g2_mod_release", "RELEASE", "How quickly FREQ MOD lets go when the input gets quieter.");
+    knobsForEffect[2] = { modFreq, knob ("g2_mod_depth", "DEPTH", "How far the oscillator modulates the input. 100% is full ring modulation."),
+                           modFm };
+    selectorForEffect[2] = addSelector ("fx_mod_sync", "SYNC", "Locks the frequency to the tempo. Free uses the FREQ knob.");
+    // FREQ stays in view because OSC VOL is there to tune it by ear, and
+    // FREQ MOD because ATTACK and RELEASE shape it.
+    moreKnobs[2] = { modFreq,
+                     knob ("g2_mod_osc", "OSC VOL", "Mixes in the oscillator itself. Turn it up to tune FREQ by ear."),
+                     knob ("g2_mod_spread", "SPREAD", "Phase difference between left and right, up to 180 degrees."),
+                     modFm, modAttack, modRelease };
+    grayOutUnless ("fx_mod_sync", { modFreq }, [] (float sync) { return sync < 0.5f; });
+    grayOutUnless ("g2_mod_fm", { modAttack, modRelease }, [] (float fm) { return std::abs (fm) >= 0.5f; }); // shows as 0
+    knobsForEffect[3] = { knob ("g2_retrig_start", "INITIAL", "Length of the first repeat."),
+                           knob ("g2_retrig_end", "FINAL", "Length of the repeats once the glide is over."),
+                           knob ("g2_retrig_glide", "GLIDE", "How much of the region it takes to get from INITIAL to FINAL. 100% uses all of it; above that, the region ends before FINAL."),
+                           knob ("g2_retrig_decay", "DECAY", "Fades the repeats out. 100% reaches silence as the region ends, 200% halfway through."),
+                           knob ("g2_retrig_pitch", "PITCH", "Pitch of the repeats in semitones. It changes their speed, not their length.") };
+    linkButton.setComponentID ("retrigLink");
+    linkButton.setTooltip ("Links FINAL to INITIAL, so every repeat has the same length. Moving FINAL unlinks them.");
+    linkButton.onClick = [this] { retrigLinkAttachment->setValueAsCompleteGesture (retrigLinked ? 0.0f : 1.0f); };
+    addChildComponent (linkButton);
+    retrigStartAttachment = std::make_unique<juce::ParameterAttachment> (*state.getParameter ("g2_retrig_start"), [this] (float v)
     {
-        modSyncBox.addItemList (syncParam->choices, 1);
-        modSyncBox.setTooltip ("Locks the ring-mod frequency to tempo divisions. "
-                               "Free uses the FREQUENCY knob.");
-        addChildComponent (modSyncBox);
-        modSyncLabel.setText ("SYNC", juce::dontSendNotification);
-        modSyncLabel.setFont (juce::Font (juce::FontOptions (13.5f)).boldened());
-        modSyncLabel.setColour (juce::Label::textColourId, glitch::palette::textDim);
-        modSyncLabel.setJustificationType (juce::Justification::centred);
-        addChildComponent (modSyncLabel);
-        modSyncAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
-            state, "fx_mod_sync", modSyncBox);
-    }
+        retrigStart = v;
+        if (retrigLinked)
+            retrigEndAttachment->setValueAsCompleteGesture (v);
+    });
+    retrigEndAttachment = std::make_unique<juce::ParameterAttachment> (*state.getParameter ("g2_retrig_end"), [this] (float v)
+    {
+        retrigEnd = v;
+        if (retrigLinked && std::abs (retrigEnd - retrigStart) > 0.001f)
+            retrigLinkAttachment->setValueAsCompleteGesture (0.0f);
+    });
+    retrigLinkAttachment = std::make_unique<juce::ParameterAttachment> (*state.getParameter ("g2_retrig_link"), [this] (float v)
+    {
+        retrigLinked = v > 0.5f;
+        linkButton.setToggleState (retrigLinked, juce::dontSendNotification);
+        if (retrigLinked)
+            retrigEndAttachment->setValueAsCompleteGesture (retrigStart);
+    });
+    for (auto* attachment : { retrigStartAttachment.get(), retrigEndAttachment.get(), retrigLinkAttachment.get() })
+        attachment->sendInitialUpdate();
+    grayOutUnless ("g2_retrig_link", { knobsForEffect[3][2] }, [] (float linked) { return linked < 0.5f; }); // nothing to glide between
+    knobsForEffect[4] = { knob ("g2_shuf_size", "SIZE", "Length of each slice."),
+                           knob ("g2_shuf_range", "RANGE", "How far back slices may come from, in beats. That can be before the region."),
+                           knob ("g2_shuf_reverse", "REVERSE", "Chance that a slice plays backwards.") };
+    knobsForEffect[5] = { knob ("g2_rev_length", "LENGTH", "How much is reversed at a time. Region is one reverse across the whole region.") };
+    addToggle (bounceButton, bounceAttachment, "g2_rev_bounce", 5, "Goes back for half of LENGTH, then forwards again for the other half.");
+    auto* lofiFreq = knob ("g2_lofi_freq", "FREQ", "Sample rate. Lower is rougher, with no smoothing or anti-aliasing.");
+    auto* lofiAttack = knob ("g2_lofi_attack", "ATTACK", "How quickly FREQ MOD reacts when the input gets louder.");
+    auto* lofiRelease = knob ("g2_lofi_release", "RELEASE", "How quickly FREQ MOD lets go when the input gets quieter.");
+    knobsForEffect[6] = { lofiFreq, knob ("g2_lofi_bits", "BITS", "Bit depth. 16 leaves it alone.") };
+    moreKnobs[6] = { lofiFreq, knob ("g2_lofi_fm", "FREQ MOD", "How far the input level pushes FREQ up or down."), lofiAttack, lofiRelease };
+    grayOutUnless ("g2_lofi_fm", { lofiAttack, lofiRelease }, [] (float fm) { return std::abs (fm) >= 0.5f; }); // shows as 0
+    selectorForEffect[6] = addSelector ("g2_lofi_type", "TYPE", "Signed has a true zero; Unsigned doesn't, so quiet parts buzz.");
+    knobsForEffect[7] = { knob ("g2_gate_step", "STEP", "Length of one chop: on, then off."),
+                           knob ("g2_gate_smooth", "SMOOTH", "Softens the edges, from a tight chop to a pulsing swell."),
+                           knob ("g2_gate_duty", "DUTY", "How much of each step is on. Low is a short stab, high a small gap.") };
+    knobsForEffect[8] = { knob ("g2_delay_time", "TIME", "Time between echoes."),
+                           knob ("g2_delay_feedback", "FEEDBACK", "How loud the first echo is, and how much of each one repeats.") };
+    auto* strGrain = knob ("g2_str_grain", "GRAIN", "Length of the grains. Short ones buzz, long ones stutter.");
+    auto* strSmooth = knob ("g2_str_smooth", "SMOOTH", "How much of each grain is spent crossfading.");
+    auto* strGm = knob ("g2_str_gm", "GM", "Grain modulation: how far the input level makes the grains longer or shorter.");
+    auto* strAttack = knob ("g2_str_attack", "ATTACK", "How quickly GM reacts when the input gets louder.");
+    auto* strRelease = knob ("g2_str_release", "RELEASE", "How quickly GM lets go when the input gets quieter.");
+    knobsForEffect[9] = { knob ("g2_str_speed", "SPEED", "How fast the sound plays. 100% is normal speed, 50% half."), strGrain, strSmooth };
+    moreKnobs[9] = { strGm, strAttack, strRelease };
+    addToggle (keepPitchButton, keepPitchAttachment, "g2_str_keep_pitch", 9,
+               "On: slows time in short grains and keeps the pitch. Off: the pitch drops with the speed, like tape; half speed is an octave down.");
+    // Without KEEP PITCH there are no grains to shape.
+    grayOutUnless ("g2_str_keep_pitch", { strGrain, strSmooth, strGm }, [] (float keep) { return keep > 0.5f; });
+    grayOutUnless ({ { "g2_str_keep_pitch", [] (float keep) { return keep > 0.5f; } },
+                     { "g2_str_gm", [] (float gm) { return std::abs (gm) >= 0.05f; } } }, { strAttack, strRelease }); // shows as 0
+    grayOutUnless ("g2_tape_mode", { knobsForEffect[1][1] }, [] (float mode) { return juce::roundToInt (mode) != 1; }); // Stop
+
+    moreButton.setComponentID ("moreControls");
+    moreButton.onClick = [this]
+    {
+        showingMore = ! showingMore;
+        showControls();
+    };
+    addChildComponent (moreButton);
 
     outCaption.setText ("OUTPUT", juce::dontSendNotification);
     outCaption.setFont (juce::Font (juce::FontOptions (13.5f)).boldened());
@@ -2206,15 +2265,15 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
                          "the original's waveform-button row.");
     addAndMakeVisible (sweepBox);
 
-    static const char* const outNames[5] = { "FREQ", "PAN", "MIX", "GAIN", "SWP AMT" };
-    static const char* const outTips[5] = {
+    static const char* const outNames[numOutKnobs] = { "FREQ", "PAN", "MIX", "GAIN", "SWP AMT" };
+    static const char* const outTips[numOutKnobs] = {
         "Output filter cutoff for this effect's steps.",
         "Stereo position for this effect's steps.",
         "Wet/dry blend for this effect's steps.",
         "Level trim for this effect's steps.",
         "Sweep range in octaves. Negative sweeps downward."
     };
-    for (int k = 0; k < 5; ++k)
+    for (int k = 0; k < numOutKnobs; ++k)
     {
         outKnobs[k].slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         outKnobs[k].slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 62, 14);
@@ -2230,6 +2289,14 @@ EffectPanel::EffectPanel (juce::AudioProcessorValueTreeState& state)
     setEffect (3);
 }
 
+// The mouse wheel moves by at least the interval, or it would never leave a note.
+static void setLengthSteps (juce::Slider& slider, bool smooth)
+{
+    auto range = slider.getNormalisableRange();
+    range.interval = smooth ? 0.0 : 1.0;
+    slider.setNormalisableRange (range);
+}
+
 EffectPanel::Knob* EffectPanel::addKnob (juce::AudioProcessorValueTreeState& state,
                                          const char* paramID, const char* name,
                                          const char* tooltip)
@@ -2238,6 +2305,7 @@ EffectPanel::Knob* EffectPanel::addKnob (juce::AudioProcessorValueTreeState& sta
     knob->slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     knob->slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 78, 16);
     knob->slider.setTooltip (tooltip);
+    knob->slider.setComponentID (paramID);
     addChildComponent (knob->slider);
 
     knob->nameLabel.setText (name, juce::dontSendNotification);
@@ -2248,19 +2316,104 @@ EffectPanel::Knob* EffectPanel::addKnob (juce::AudioProcessorValueTreeState& sta
 
     knob->attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
         state, paramID, knob->slider);
+    if (dynamic_cast<NoteLengthParameter*> (state.getParameter (paramID)) != nullptr)
+        setLengthSteps (knob->slider, lengthsSmooth);
 
     knobs.push_back (std::move (knob));
     return knobs.back().get();
 }
 
-void EffectPanel::setEffect (int effectIndex)
+void EffectPanel::refreshLengths (glitch::Snap snap, float bpm)
 {
-    currentEffect = juce::jlimit (1, 9, effectIndex);
-    const auto colour = glitch::effectColour (currentEffect);
+    const bool smooth = snap == glitch::Snap::off;
+    if (smooth == lengthsSmooth && juce::exactlyEqual (bpm, lengthsBpm))
+        return;
+    const bool switched = smooth != lengthsSmooth;
+    lengthsSmooth = smooth;
+    lengthsBpm = bpm;
+    for (auto& knob : knobs)
+    {
+        const auto id = knob->slider.getComponentID();
+        if (dynamic_cast<NoteLengthParameter*> (stateRef.getParameter (id)) == nullptr)
+            continue;
+        if (switched)
+        {
+            setLengthSteps (knob->slider, smooth);
+            knob->slider.setValue (stateRef.getRawParameterValue (id)->load(), juce::dontSendNotification);
+        }
+        knob->slider.updateText();
+    }
+}
 
-    title.setText (juce::String (glitch::effectName (currentEffect)).toUpperCase(),
-                   juce::dontSendNotification);
-    title.setColour (juce::Label::textColourId, colour);
+EffectPanel::Selector* EffectPanel::addSelector (const char* paramID, const char* name, const char* tooltip)
+{
+    auto selector = std::make_unique<Selector>();
+    if (auto* param = dynamic_cast<juce::AudioParameterChoice*> (stateRef.getParameter (paramID)))
+        selector->box.addItemList (param->choices, 1);
+    selector->box.setTooltip (tooltip);
+    addChildComponent (selector->box);
+    selector->nameLabel.setText (name, juce::dontSendNotification);
+    selector->nameLabel.setFont (juce::Font (juce::FontOptions (12.5f)).boldened());
+    selector->nameLabel.setColour (juce::Label::textColourId, glitch::palette::textDim);
+    selector->nameLabel.setJustificationType (juce::Justification::centred);
+    addChildComponent (selector->nameLabel);
+    selector->attachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+        stateRef, paramID, selector->box);
+    selectors.push_back (std::move (selector));
+    return selectors.back().get();
+}
+
+void EffectPanel::addToggle (juce::TextButton& button, std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>& attachment,
+                             const char* paramID, int effect, const char* tooltip)
+{
+    button.setComponentID (paramID);
+    button.setTooltip (tooltip);
+    button.setClickingTogglesState (true);
+    button.setColour (juce::TextButton::buttonColourId, glitch::palette::cellOff);
+    button.setColour (juce::TextButton::buttonOnColourId, glitch::effectColour (effect));
+    button.setColour (juce::TextButton::textColourOffId, glitch::palette::textDim);
+    button.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
+    addChildComponent (button);
+    attachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (stateRef, paramID, button);
+}
+
+const std::vector<EffectPanel::Knob*>& EffectPanel::shownKnobs() const
+{
+    return (showingMore ? moreKnobs : knobsForEffect)[(size_t) currentEffect];
+}
+
+void EffectPanel::grayOutUnless (const char* paramID, std::vector<Knob*> dependents, std::function<bool (float)> used)
+{
+    grayOutUnless ({ { paramID, std::move (used) } }, std::move (dependents));
+}
+
+void EffectPanel::grayOutUnless (std::vector<Condition> conditions, std::vector<Knob*> dependents)
+{
+    auto update = [this, conditions, knobsToGray = std::move (dependents)] (float)
+    {
+        const bool used = std::all_of (conditions.begin(), conditions.end(), [this] (const Condition& c)
+        {
+            auto* param = stateRef.getParameter (c.first);
+            return c.second (param->convertFrom0to1 (param->getValue()));
+        });
+        for (auto* knob : knobsToGray)
+        {
+            knob->slider.setEnabled (used);
+            knob->slider.setAlpha (used ? 1.0f : 0.3f);
+            knob->nameLabel.setAlpha (used ? 1.0f : 0.3f);
+        }
+    };
+    for (const auto& condition : conditions)
+    {
+        grayOutAttachments.push_back (std::make_unique<juce::ParameterAttachment> (*stateRef.getParameter (condition.first), update));
+        grayOutAttachments.back()->sendInitialUpdate();
+    }
+}
+
+// Swaps in the shown effect's main controls, or the ones behind MORE.
+void EffectPanel::showControls()
+{
+    const auto colour = glitch::effectColour (currentEffect);
     blurb.setText (glitch::effectBlurb (currentEffect), juce::dontSendNotification);
 
     for (auto& knob : knobs)
@@ -2268,22 +2421,50 @@ void EffectPanel::setEffect (int effectIndex)
         knob->slider.setVisible (false);
         knob->nameLabel.setVisible (false);
     }
-    for (auto* knob : knobsForEffect[(size_t) currentEffect])
+    for (auto* knob : shownKnobs())
     {
         knob->slider.setColour (juce::Slider::rotarySliderFillColourId, colour);
         knob->slider.setVisible (true);
         knob->nameLabel.setVisible (true);
     }
-    modSyncBox.setVisible (currentEffect == 2);
-    modSyncLabel.setVisible (currentEffect == 2);
+    for (auto& selector : selectors)
+    {
+        const bool shown = ! showingMore && selector.get() == selectorForEffect[(size_t) currentEffect];
+        selector->box.setVisible (shown);
+        selector->nameLabel.setVisible (shown);
+    }
+    linkButton.setColour (colour);
+    linkButton.setVisible (currentEffect == 3);
+    bounceButton.setVisible (currentEffect == 5);
+    keepPitchButton.setVisible (currentEffect == 9 && ! showingMore);
+    moreButton.setVisible (! moreKnobs[(size_t) currentEffect].empty());
+    moreButton.setButtonText (showingMore ? "BACK" : "MORE");
+    moreButton.setTooltip (showingMore ? "Back to the main controls." : "Shows this effect's other controls.");
+    moreButton.setColour (juce::TextButton::buttonColourId, showingMore ? colour : glitch::palette::cellOff);
+    moreButton.setColour (juce::TextButton::textColourOffId, showingMore ? juce::Colours::black : glitch::palette::textDim);
+
+    resized();
+    repaint();
+}
+
+void EffectPanel::setEffect (int effectIndex)
+{
+    if (effectIndex != currentEffect)
+        showingMore = false;
+    currentEffect = juce::jlimit (1, 9, effectIndex);
+    const auto colour = glitch::effectColour (currentEffect);
+
+    title.setText (juce::String (glitch::effectName (currentEffect)).toUpperCase(),
+                   juce::dontSendNotification);
+    title.setColour (juce::Label::textColourId, colour);
 
     // Rebind the OUTPUT strip to this effect's parameters.
     const auto pid = [this] (const char* s) { return "fx" + juce::String (currentEffect) + "_" + s; };
     outModeAttachment.reset();
     outModeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
         stateRef, pid ("post_mode"), outModeBox);
-    static const char* const outIds[5] = { "post_freq", "pan", "mix", "gain", "sweep_amt" };
-    for (int k = 0; k < 5; ++k)
+    static const char* const outIds[numOutKnobs] = { "post_freq", "pan", "mix", "gain", "sweep_amt" };
+    for (int k = 0; k < numOutKnobs; ++k)
     {
         outKnobs[k].attachment.reset();
         outKnobs[k].slider.setColour (juce::Slider::rotarySliderFillColourId, colour);
@@ -2294,27 +2475,47 @@ void EffectPanel::setEffect (int effectIndex)
     sweepAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
         stateRef, pid ("sweep_shape"), sweepBox);
 
-    resized();
-    repaint();
+    showControls();
 }
 
 void EffectPanel::resized()
 {
-    title.setBounds (56, 8, 220, 24);
+    title.setBounds (56, 8, 126, 24);
+    moreButton.setBounds (306, 9, 60, 22);
     blurb.setFont (juce::Font (juce::FontOptions (13.5f)));
     blurb.setBounds (14, 30, getWidth() - 28, 30);
 
     int x = 10;
-    const int knobW = 84;
     const int top = 62;
-    for (auto* knob : knobsForEffect[(size_t) currentEffect])
+    const auto& shown = shownKnobs();
+    auto* selector = ! showingMore ? selectorForEffect[(size_t) currentEffect] : nullptr;
+    // Up to eight controls share the row, so they shrink to fit. A selector
+    // that doesn't fit beside full-size knobs takes 78 pixels.
+    const int room = getWidth() - 20 - (selector != nullptr ? 82 : 0)
+                         - (linkButton.isVisible() ? 24 : 0);
+    const int knobW = juce::jmin (84, room / juce::jmax (1, (int) shown.size()) - (shown.size() > 4 ? 0 : 4));
+    const float nameHeight = knobW >= 70 ? 13.5f : knobW >= 50 ? 11.0f : 10.0f;
+    for (auto* knob : shown)
     {
+        knob->nameLabel.setFont (juce::Font (juce::FontOptions (nameHeight)).boldened());
+        knob->nameLabel.setBorderSize ({});
         knob->nameLabel.setBounds (x, top, knobW, 14);
+        knob->slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, juce::jmin (78, knobW), 16);
         knob->slider.setBounds (x, top + 14, knobW, 84);
-        x += knobW + 4;
+        x += knobW + (shown.size() > 4 ? 0 : 4);
+        if (linkButton.isVisible() && knob == shown.front()) // sits between INITIAL and FINAL
+        {
+            linkButton.setBounds (x, top + 32, 24, 24);
+            x += 24;
+        }
     }
-    modSyncLabel.setBounds (x + 6, top, 90, 14);
-    modSyncBox.setBounds (x + 6, top + 20, 90, 22);
+    bounceButton.setBounds (x + 8, top + 38, 78, 24);
+    keepPitchButton.setBounds (x + 8, top + 38, 86, 24);
+    if (selector != nullptr)
+    {
+        selector->nameLabel.setBounds (x + 2, top, 78, 14);
+        selector->box.setBounds (x + 2, top + 32, 78, 22);
+    }
 
     const int outTop = getHeight() - 92;
     outCaption.setBounds (14, outTop, 70, 14);
@@ -2322,7 +2523,7 @@ void EffectPanel::resized()
     sweepLabel.setBounds (14, outTop + 42, 84, 12);
     sweepBox.setBounds (14, outTop + 55, 84, 21);
     int ox = 106;
-    for (int k = 0; k < 5; ++k)
+    for (int k = 0; k < numOutKnobs; ++k)
     {
         outKnobs[k].label.setBounds (ox, outTop, 52, 13);
         outKnobs[k].slider.setBounds (ox, outTop + 13, 52, getHeight() - outTop - 18);
@@ -2364,6 +2565,30 @@ void EffectPanel::paint (juce::Graphics& g)
 // ---------------------------------------------------------------------------
 // LfoPanel
 // ---------------------------------------------------------------------------
+// One submenu per section, with an effect's output knobs below its own.
+static void fillTargetMenu (juce::PopupMenu& root, int numTargets)
+{
+    const auto& targets = OpenGlitchAudioProcessor::lfoTargets();
+    for (int i = 0; i < numTargets;)
+    {
+        const auto& section = targets[(size_t) i].menu;
+        if (section.isEmpty())
+        {
+            root.addItem (i + 1, targets[(size_t) i].name);
+            ++i;
+            continue;
+        }
+        juce::PopupMenu menu;
+        for (; i < numTargets && targets[(size_t) i].menu == section; ++i)
+        {
+            if (std::find (std::begin (lfo::outputsOf), std::end (lfo::outputsOf), i) != std::end (lfo::outputsOf))
+                menu.addSeparator();
+            menu.addItem (i + 1, targets[(size_t) i].name);
+        }
+        root.addSubMenu (section, menu);
+    }
+}
+
 LfoPanel::LfoPanel (OpenGlitchAudioProcessor& proc)
     : processor (proc)
 {
@@ -2379,7 +2604,10 @@ LfoPanel::LfoPanel (OpenGlitchAudioProcessor& proc)
             if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (
                     state.getParameter (id (param))))
             {
-                box.addItemList (choice->choices, 1);
+                if (juce::String (param) == "target")
+                    fillTargetMenu (*box.getRootMenu(), choice->choices.size());
+                else
+                    box.addItemList (choice->choices, 1);
                 addAndMakeVisible (box);
                 att = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
                     state, id (param), box);
@@ -2587,17 +2815,19 @@ void LfoPanel::drawScope (juce::Graphics& g, juce::Rectangle<float> r) const
     }
 
     // Routing labels
-    static const char* const targetNames[] = { "OFF", "CHAOS", "BITS", "C.DRIVE", "C.RATE",
-                                               "DLY FB", "DRIVE", "FILTER", "DUTY", "G.RATE",
-                                               "MOD", "PITCH", "R.RATE", "STRETCH", "TAPE",
-                                               "L1 RATE", "L1 DEPTH" };
+    auto targetName = [&c] (int n)
+    {
+        const auto& all = OpenGlitchAudioProcessor::lfoTargets();
+        return all[(size_t) juce::jlimit (0, (int) all.size() - 1, c[n].target)].name.toUpperCase();
+    };
+    const int labelWidth = (int) r.getWidth() / 2 - 10;
     g.setFont (juce::Font (juce::FontOptions (11.0f)).boldened());
     g.setColour (magenta.withAlpha (0.75f));
-    g.drawText (juce::String ("1 > ") + targetNames[juce::jlimit (0, 16, c[0].target)],
-                (int) r.getX() + 6, (int) r.getY() + 3, 84, 11, juce::Justification::centredLeft);
+    g.drawText (juce::String ("1 > ") + targetName (0),
+                (int) r.getX() + 6, (int) r.getY() + 3, labelWidth, 11, juce::Justification::centredLeft);
     g.setColour (cyan.withAlpha (0.75f));
-    g.drawText (juce::String ("2 > ") + targetNames[juce::jlimit (0, 16, c[1].target)],
-                (int) r.getRight() - 90, (int) r.getY() + 3, 84, 11, juce::Justification::centredRight);
+    g.drawText (juce::String ("2 > ") + targetName (1),
+                (int) r.getRight() - 6 - labelWidth, (int) r.getY() + 3, labelWidth, 11, juce::Justification::centredRight);
 }
 
 void LfoPanel::paint (juce::Graphics& g)
@@ -2644,8 +2874,8 @@ MasterPanel::MasterPanel (juce::AudioProcessorValueTreeState& state)
               "Master filter cutoff.");
     addFader (state, "master_filter_mix", "F.MIX", juce::Colour (0xff4dd0e1),
               "Blend of the filtered signal.");
-    addFader (state, "seq_declick", "CLICK", juce::Colour (0xffa1887f),
-              "De-click time: smooths the joins at step boundaries.");
+    addFader (state, "seq_smooth", "SMOOTH", juce::Colour (0xffa1887f),
+              "Fade from one region to the next. 1 ms is tight; longer blends them.");
     addFader (state, "seq_stepenv", "ENV", juce::Colour (0xff90a4ae),
               "Per-step fade-in/fade-out envelope.");
 
@@ -2842,7 +3072,7 @@ void AboutOverlay::paint (juce::Graphics& g)
 
     caption ("CREDITS");
     para ("Original concept and design: Kieran Foster (illformed)\n"
-          "DSP graph: Pure Data, compiled by hvcc (the Wasted Audio fork)\n"
+          "Master section: Pure Data, compiled by hvcc (the Wasted Audio fork)\n"
           "Plugin wrapper and GUI: JUCE 8\n"
           "Fonts: Rubik Glitch, Space Mono (Google Fonts, OFL)",
           4, 13.0f, textDim);
@@ -2889,6 +3119,7 @@ EditorContent::EditorContent (OpenGlitchAudioProcessor& p)
 {
     addAndMakeVisible (timelineView);
     addAndMakeVisible (sequencerBar);
+    effectPanel.setComponentID ("effectPanel");
     addAndMakeVisible (effectPanel);
     addAndMakeVisible (lfoPanel);
     addAndMakeVisible (masterPanel);
@@ -3077,6 +3308,7 @@ void EditorContent::timerCallback()
 {
     timelineView.refresh();
     sequencerBar.refresh();
+    effectPanel.refreshLengths (processorRef.getTimelineSnap(), processorRef.getDisplayBpm());
     const bool songMode = timelineView.isSongMode();
     shiftLeftButton.setEnabled (! songMode); // rotating is a loop idea
     shiftRightButton.setEnabled (! songMode);

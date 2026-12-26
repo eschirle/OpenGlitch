@@ -27,9 +27,9 @@ TEST_CASE ("modulation combine respects ranges", "[lfo]")
     REQUIRE_THAT (lfo::applyMod (lfo::chaos, 0.9f, 0.5), WithinAbs (1.0, 1e-6));
 
     // zero contribution must be an exact identity for every target
-    for (int target = lfo::filterFreq; target <= lfo::gateDuty; ++target)
-        REQUIRE (lfo::applyMod (target, 1234.5f, 0.0)
-                 == lfo::applyMod (target, 1234.5f, 0.0)); // stable
+    for (int target = lfo::off; target < lfo::numTargets; ++target)
+        if (! lfo::hasOwnRange (target))
+            REQUIRE (lfo::applyMod (target, 1234.5f, 1.0) == 1234.5f); // left to the knob's own range
     REQUIRE (lfo::applyMod (lfo::filterFreq, 20000.0f, 0.0) == 20000.0f);
     REQUIRE (lfo::applyMod (lfo::gateDuty, 0.5f, 0.0) == 0.5f);
 }
@@ -53,18 +53,15 @@ TEST_CASE ("advance: S&H refreshes once per cycle, ppq lock pins phase", "[lfo]"
 TEST_CASE ("extended targets combine within their ranges", "[lfo]")
 {
     using namespace lfo;
-    REQUIRE_THAT (applyMod (crushRate, 2500.0f, 1.0), WithinAbs (20000.0, 0.5));
-    REQUIRE_THAT (applyMod (crushRate, 2500.0f, -1.0), WithinAbs (312.5, 0.5));
-    REQUIRE_THAT (applyMod (crushDrive, 2.0f, 1.0), WithinAbs (6.5, 1e-4));
+    REQUIRE_THAT (applyMod (crushFreq, 2500.0f, 1.0), WithinAbs (20000.0, 0.5));
+    REQUIRE_THAT (applyMod (crushFreq, 2500.0f, -1.0), WithinAbs (312.5, 0.5));
     REQUIRE_THAT (applyMod (delayFeedback, 0.55f, 1.0), WithinAbs (0.95, 1e-4));
-    REQUIRE_THAT (applyMod (stretchSpeed, 0.5f, -1.0), WithinAbs (0.1, 1e-4));
-    REQUIRE_THAT (applyMod (tapestopSpeed, 1.0f, 1.0), WithinAbs (2.0, 1e-4));
-    REQUIRE_THAT (applyMod (retrigRate, 4.0f, 1.0), WithinAbs (7.5, 1e-4));
-    REQUIRE_THAT (applyMod (gateRate, 4.0f, 1.0), WithinAbs (11.5, 1e-4));
+    REQUIRE_THAT (lengthFactor (1.0), WithinAbs (0.5, 1e-9)); // up is shorter
+    REQUIRE_THAT (lengthFactor (-2.0), WithinAbs (2.0, 1e-9)); // two LFOs together go no further
 
     // zero contribution stays an exact identity
-    REQUIRE (applyMod (crushRate, 2500.0f, 0.0) == 2500.0f);
-    REQUIRE (applyMod (gateRate, 4.0f, 0.0) == 4.0f);
+    REQUIRE (applyMod (crushFreq, 2500.0f, 0.0) == 2500.0f);
+    REQUIRE (lengthFactor (0.0) == 1.0);
     // the derivative targets never touch parameter values
     REQUIRE (applyMod (lfo1Rate, 123.0f, 1.0) == 123.0f);
     REQUIRE (applyMod (lfo1Depth, 123.0f, 1.0) == 123.0f);

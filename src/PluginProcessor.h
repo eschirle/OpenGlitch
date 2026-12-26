@@ -12,8 +12,19 @@
 #include <vector>
 
 #include "Heavy_OpenGlitch.h"
+#include "Glitch2Engine.h"
 #include "LfoEngine.h"
 #include "Regions.h"
+
+// A knob for a note length: a position in a list of notes. It steps from note
+// to note, unless the timeline's Snap is off: then it also takes every length in
+// between, and shows milliseconds at the current tempo.
+class NoteLengthParameter : public juce::AudioParameterFloat
+{
+public:
+    NoteLengthParameter (const juce::String& id, const juce::String& title, const glitch2::NoteList& notes,
+                         const char* initial, const std::atomic<int>& snap, const std::atomic<float>& bpm);
+};
 
 class OpenGlitchAudioProcessor : public juce::AudioProcessor,
                                  private juce::AudioProcessorValueTreeState::Listener,
@@ -38,6 +49,11 @@ public:
     bool isMidiEffect() const override;
     double getTailLengthSeconds() const override;
 
+    // What the LFOs can move, indexed by lfo::Target: the submenu it's in, its
+    // name, and the parameter behind it. Every knob with a range belongs here.
+    struct LfoTarget { juce::String menu, name, param; };
+    static const std::vector<LfoTarget>& lfoTargets();
+
     int getNumPrograms() override;
     int getCurrentProgram() override;
     void setCurrentProgram (int index) override;
@@ -52,6 +68,12 @@ public:
     // Exposed for the editor: parameter tree and the sequencer position last
     // reported by the Heavy context (-1 before playback). In Loop mode that is
     // the step within the pattern; in Song mode the absolute song 16th.
+private:
+    // The note-length parameters read these, so they come first.
+    std::atomic<int> timelineSnap { 0 };
+    std::atomic<float> displayBpm { 120.0f };
+
+public:
     juce::AudioProcessorValueTreeState apvts;
     int getCurrentStep() const noexcept { return playheadStep.load (std::memory_order_relaxed); }
     float getDisplayBpm() const noexcept { return displayBpm.load (std::memory_order_relaxed); }
@@ -122,7 +144,7 @@ public:
     void setLoopCells (const std::vector<int>& cells);
 
     // The longest region an effect can play at the current tempo and
-    // settings, in ticks (0 = no limit). See glitch::maxRegionMs.
+    // settings, in ticks (0 = no limit). See regionLimit.
     std::int32_t getMaxRegionTicks (int effect) const noexcept;
     // The session's meter: the host's time signature when it reports one,
     // otherwise the manual one (saved with the session). See glitch::Meter.
@@ -207,7 +229,7 @@ public:
     juce::String getLoopFileName() const { return loopFileName; } // message thread only
 
 private:
-    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() const;
 
     // Pattern storage
     void parameterChanged (const juce::String& parameterID, float newValue) override;
@@ -253,7 +275,7 @@ private:
     glitch::TripleBuffer<SongSnapshot> songBuffer;
     glitch::TripleBuffer<LoopSnapshot> loopBuffer;
     std::atomic<int> regionsVersion { 0 };
-    std::atomic<int> songBars { 32 }, timelineZoom { 1 }, timelineScroll { 0 }, timelineSnap { 0 };
+    std::atomic<int> songBars { 32 }, timelineZoom { 1 }, timelineScroll { 0 };
     std::atomic<int> hostMeter { 0 };                                // packed; 0 = the host reports none
     std::atomic<int> manualMeter { glitch::packMeter (glitch::Meter {}) };
     std::atomic<bool> timelineFollow { true };
@@ -261,14 +283,29 @@ private:
     juce::RangedAudioParameter* lengthParam = nullptr;
     std::atomic<float>* lengthRaw = nullptr;
     std::atomic<float>* swingRaw = nullptr;
-    std::atomic<float>* tapestopSpeedRaw = nullptr;
-    std::atomic<float>* stretchSpeedRaw = nullptr;
     int activeSlot = 0;
     bool loadingPattern = false;
     std::atomic<bool> patternEdited { false }, patternSelected { false };
     std::atomic<int> pendingMidiPattern { -1 };
     static void heavySendHook (HeavyContextInterface* context, const char* sendName,
                                hv_uint32_t sendHash, const HvMessage* msg);
+
+    // The effects (Glitch2Engine.h) and their parameters.
+    enum G2Param { tapeDown, tapeUp, tapeMode, modFreq, modDepth, modOsc, modFm, modAttack, modRelease, modSpread,
+                   retrigStart, retrigEnd, retrigGlide, retrigDecay, retrigPitch, retrigLink,
+                   shufSize, shufRange, shufReverse,
+                   revLength, revBounce, lofiFreq, lofiBits, lofiType, lofiFm, lofiAttack, lofiRelease,
+                   gateStep, gateSmooth, gateDuty, delayTime, delayFeedback,
+                   strSpeed, strGrain, strSmooth, strGm, strAttack, strRelease, strKeepPitch, numG2Params };
+    static const char* const g2Ids[numG2Params];
+    void updateG2Settings();
+    std::int32_t regionLimit (int effect, double bpm) const noexcept;
+    glitch2::Engine g2;
+    glitch2::Settings g2Settings;             // rebuilt every block
+    std::atomic<float>* g2Raw[numG2Params] = {};
+    float chaosNow = 0.0f;      // chaos with its LFO; rolled here, not in Pd
+    juce::Random chaosRng;
+    int lastSeed = -1;
 
     void pushChangedParameters();
     void pushTransport (int numSamples);
@@ -306,18 +343,17 @@ private:
     lfo::State lfoStates[2];
     juce::Random lfoRng;
     float modContrib[lfo::numTargets] = {};
+    juce::NormalisableRange<float> modRange[lfo::numTargets]; // of the knobs behind the targets
+    float modulate (int target, float value) const noexcept;
+    float outputKnob (int effect, lfo::Output knob) const noexcept; // with its LFOs
     std::atomic<float>* lfoRaw[2][4] = {}; // [lfo][shape, rate, depth, target]
     std::atomic<float>* modSyncRaw = nullptr;
 
-    // Per-effect output stage (shared glitch_post receivers): the firing
-    // effect's stored settings are dispatched with each trigger, and live
-    // knob tweaks of the sounding effect stream immediately.
-    void pushPostParameters();
+    // Per-effect output strips.
     std::atomic<float>* postRaw[9][5] = {}; // [effect][mode, freq, pan, mix, gain]
-    hv_uint32_t postHash[5] = {};
-    int activePostEffect = 0; // audio thread; 0 = dry/neutral
-    float lastSentPost[5] = {};
+    int activeEffect = 0; // audio thread: the last one triggered; 0 = dry
     std::atomic<float>* seedRaw = nullptr;
+    std::atomic<float>* smoothRaw = nullptr;
     int dicePressCount = 0;
 
     // Filter sweep envelopes: shape+amount per effect and for the master
@@ -327,7 +363,6 @@ private:
     std::atomic<float>* masterVolumeRaw = nullptr;
     double sweepSpanStart = 0.0;  // song 16th where the sounding span began
     double sweepSpanLength = 1.0; // its length in 16ths
-    double currentSixteenth = 0.0; // continuous 16th position, set per block
     float postSweepFactor = 1.0f, masterSweepFactor = 1.0f;
     float lastAppliedVolume = 1.0f;
 
@@ -357,7 +392,7 @@ private:
     // audio is bounced through this explicitly aligned scratch block.
     void ensureScratch (int numSamples);
     juce::HeapBlock<float> scratchAllocation;
-    float* scratch[4] = {}; // inL, inR, outL, outR
+    float* scratch[6] = {}; // inL, inR, outL, outR, and the effects engine's L, R
     int scratchCapacity = 0;
 
     // Transport state. hostSyncActive: -1 unknown, 0 = JUCE-driven (always).
@@ -372,7 +407,6 @@ private:
     long long lastFiredPos = std::numeric_limits<long long>::min();
 
     std::atomic<int> playheadStep { -1 };
-    std::atomic<float> displayBpm { 120.0f };
     std::atomic<int> diagTransport { transportUnknown };
     std::atomic<juce::uint32> diagTickCount { 0 };
     std::atomic<float> diagWet { 0.0f };

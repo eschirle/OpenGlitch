@@ -2,6 +2,7 @@
 // preview and document the UI (and usable from CI).
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "PluginEditor.h"
 #include "PluginProcessor.h"
 
 #include <array>
@@ -91,6 +92,11 @@ int main (int argc, char** argv)
         setParam ("seq_length", (float) length.getIntValue());
     }
 
+    // "--set g2_retrig_link=1" sets any one parameter (after --snap).
+    if (auto set = option ("--set"); set.isNotEmpty())
+        setParam (set.upToFirstOccurrenceOf ("=", false, false).toRawUTF8(),
+                  set.fromFirstOccurrenceOf ("=", false, false).getFloatValue());
+
     processor.setPlayConfigDetails (2, 2, 48000.0, 512);
     processor.prepareToPlay (48000.0, 512);
     juce::AudioBuffer<float> audio (2, 512);
@@ -124,6 +130,14 @@ int main (int argc, char** argv)
                 return hit;
         return nullptr;
     };
+    // "--effect 7" picks the effect whose knobs show.
+    if (auto effect = option ("--effect"); effect.isNotEmpty())
+        if (auto* panel = findByID (*editor, "effectPanel"))
+        {
+            static_cast<EffectPanel*> (panel)->setEffect (effect.getIntValue());
+            if (flag ("--more")) // the controls behind the MORE button
+                static_cast<juce::Button*> (panel->findChildWithID ("moreControls"))->onClick();
+        }
     for (int a = 2; a < argc; ++a)
         if (juce::String (argv[a]) == "--about")
             if (auto* about = findByID (*editor, "aboutOverlay"))

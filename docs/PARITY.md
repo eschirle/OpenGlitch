@@ -10,8 +10,8 @@ not in 1.0.
 | Original | OpenGlitch | Status |
 |---|---|---|
 | Amount | `master_mix` (MIX fader) | Adapted — one wet/dry blend instead of Amount + Output Mix |
-| Seed | `seq_seed` (SEED box) | Implemented — also seeds the Pd-side chaos & shuffler randoms; 0 = fresh seed each session |
-| De-Click | `seq_declick` (CLICK fader, 1–30 ms) | Implemented — drives every effect gate's equal-power crossfade |
+| Seed | `seq_seed` (SEED box) | Implemented — also seeds chaos and the shuffler; 0 = fresh seed each session |
+| De-Click | `seq_smooth` (SMOOTH fader, 1–30 ms) | Implemented — the crossfade between regions |
 | Step Envelope (steps + mode) | `seq_stepenv` (ENV fader) | Adapted — single per-step volume decay over the step/span |
 | Overdrive Mix / Gain | `master_drive_mix` / `master_drive` | Implemented |
 | Master Filter shape row | `master_sweep_shape` + `master_sweep_amt` | Implemented — sweep envelopes per step |
@@ -36,25 +36,25 @@ not in 1.0.
 
 | # | Original controls | OpenGlitch | Status |
 |---|---|---|---|
-| 1 TapeStop | SlowDown / Delay / SpeedUp | `fx_tapestop_speed` | Adapted — one speed knob covers slow-down↔speed-up; separate delay curve Deferred |
-| 2 Modulator | Frequency | `fx_mod_freq` + `fx_mod_sync` tempo-sync | Implemented (sync is an addition; phase resets per step) |
+| 1 TapeStop | SlowDown / Delay / SpeedUp | `g2_tape_down`, `g2_tape_up`, `g2_tape_mode` | Adapted — follows Glitch 2: slow-down and speed-up times plus a play mode |
+| 2 Modulator | Frequency | `g2_mod_freq`, `g2_mod_depth` and more + `fx_mod_sync` tempo-sync | Implemented (sync is an addition; phase resets per region) |
 | 2 Modulator | Spread / FM Amt / FM Speed / Sine Mix | — | Deferred |
-| 3 Retrigger | Speed | `fx_retrigger_rate` (slices per step) | Adapted |
-| 3 Retrigger | Pitch | `fx_retrigger_pitch` (works across the full range, incl. pitch-up) | Implemented |
+| 3 Retrigger | Speed | `g2_retrig_start`, `g2_retrig_end`, `g2_retrig_link` | Adapted — note lengths |
+| 3 Retrigger | Pitch | `g2_retrig_pitch` (works across the full range, incl. pitch-up) | Implemented |
 | 3 Retrigger | Length / S.Change | — | Deferred |
-| 4 Shuffler | Minimum / Maximum | `fx_shuffle_range` | Adapted — single range control |
-| 5 Reverser | Left / Right | `fx_rev_left` / `fx_rev_right` | Implemented — per-channel reverse amounts (defaults 100%/100%) |
+| 4 Shuffler | Minimum / Maximum | `g2_shuf_size`, `g2_shuf_range`, `g2_shuf_reverse` | Adapted — one slice length, range in beats |
+| 5 Reverser | Left / Right | `g2_rev_length`, `g2_rev_bounce` | Adapted — no per-channel amounts; bounce is an addition |
 | 5 Reverser | Ping Pong mode | — | Deferred |
-| 6 Crusher | Amount (bits) | `fx_crush_bits` (1–16, LFO-modulatable) | Implemented |
-| 6 Crusher | Quantise | `fx_crush_rate` (sample-rate decimation) | Adapted |
-| 6 Crusher | Smooth | — | Deferred (drive into hard clip is an OpenGlitch addition) |
-| 7 Gater | Speed / Length | `fx_gate_rate` / `fx_gate_duty` | Implemented |
+| 6 Crusher | Amount (bits) | `g2_lofi_bits` (1–16, LFO-modulatable) | Implemented |
+| 6 Crusher | Quantise | `g2_lofi_freq` (sample-rate decimation), with `g2_lofi_fm` | Adapted |
+| 6 Crusher | Smooth | — | Deferred |
+| 7 Gater | Speed / Length | `g2_gate_step` / `g2_gate_duty`, `g2_gate_smooth` | Implemented |
 | 7 Gater | Volume | `fx7_gain` (per-effect output gain) | Adapted |
-| 8 Delay | Size | `fx_delay_div` (tempo divisions of a step) | Adapted |
-| 8 Delay | Feedback | `fx_delay_feedback`; tails ring past the step like the original | Implemented |
+| 8 Delay | Size | `g2_delay_time` (note lengths) | Adapted |
+| 8 Delay | Feedback | `g2_delay_feedback`; one more echo rings past the region | Adapted |
 | 8 Delay | Dry Vol / Wet Vol | `fx8_mix` / `fx8_gain` | Adapted |
 | 8 Delay | Separation | — | Deferred |
-| 9 Stretcher | Divisor / Amount / X-Fade | `fx_stretch_speed` | Adapted — single speed control |
+| 9 Stretcher | Divisor / Amount / X-Fade | `g2_str_grain` / `g2_str_speed` / `g2_str_smooth` | Adapted — KEEP PITCH picks grains or tape |
 
 ## Per-effect column footer (all 9 effects)
 

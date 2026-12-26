@@ -142,9 +142,7 @@ public:
     void recolourRegion (int regionTick, int effect);
     const timeline::Regions& currentRegions() const noexcept { return songMode ? songRegions : loopRegions; }
 
-    int getSelectedEffect() const noexcept { return brush; }
     void selectEffect (int effect);
-    glitch::Snap getSnap() const noexcept { return snap; }
     void setSnap (glitch::Snap newSnap);
 
     // The window on screen, in 16ths.
@@ -286,6 +284,18 @@ private:
         swingAttachment;
 };
 
+// A chain link that lights up in the effect's colour while it's on.
+class LinkButton : public juce::Button
+{
+public:
+    LinkButton() : juce::Button ("Link") {}
+    void setColour (juce::Colour c) { colour = c; repaint(); }
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+
+private:
+    juce::Colour colour;
+};
+
 // Bottom panel: swaps to show the knobs of whichever effect was last touched.
 class EffectPanel : public juce::Component
 {
@@ -293,11 +303,16 @@ public:
     explicit EffectPanel (juce::AudioProcessorValueTreeState& state);
 
     void setEffect (int effectIndex);
+    // Note-length knobs step from note to note, or run smoothly and show
+    // milliseconds while Snap is off. Call when either value may have changed.
+    void refreshLengths (glitch::Snap snap, float bpm);
 
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
+    bool lengthsSmooth = false;
+    float lengthsBpm = 0.0f;
     struct Knob
     {
         juce::Slider slider;
@@ -311,10 +326,46 @@ private:
     juce::AudioProcessorValueTreeState& stateRef;
     std::vector<std::unique_ptr<Knob>> knobs;
     std::array<std::vector<Knob*>, 10> knobsForEffect;
+
+    // Selectors sit after the knobs.
+    struct Selector
+    {
+        juce::ComboBox box;
+        juce::Label nameLabel;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> attachment;
+    };
+    Selector* addSelector (const char* paramID, const char* name, const char* tooltip);
+    std::array<Selector*, 10> selectorForEffect {};
+    std::vector<std::unique_ptr<Selector>> selectors;
+    void showControls();
+
+    // Controls that are only needed now and then sit behind the MORE button,
+    // which swaps them in for the main ones.
+    std::array<std::vector<Knob*>, 10> moreKnobs;
+    juce::TextButton moreButton { "MORE" };
+    bool showingMore = false;
+    const std::vector<Knob*>& shownKnobs() const;
+
+    // The Reverser's there-and-back switch, and the Stretcher's choice between
+    // grains and tape.
+    juce::TextButton bounceButton { "BOUNCE" }, keepPitchButton { "KEEP PITCH" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bounceAttachment, keepPitchAttachment;
+    void addToggle (juce::TextButton&, std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>&,
+                    const char* paramID, int effect, const char* tooltip);
+
+    // Ties the Retrigger's FINAL length to its INITIAL one. Moving FINAL
+    // on its own breaks the link.
+    LinkButton linkButton;
+    std::unique_ptr<juce::ParameterAttachment> retrigStartAttachment, retrigEndAttachment, retrigLinkAttachment;
+    float retrigStart = 0.0f, retrigEnd = 0.0f;
+    bool retrigLinked = false;
+
+    // Grays out knobs that do nothing at other parameters' current values.
+    using Condition = std::pair<const char*, std::function<bool (float)>>;
+    void grayOutUnless (std::vector<Condition> conditions, std::vector<Knob*> dependents);
+    void grayOutUnless (const char* paramID, std::vector<Knob*> dependents, std::function<bool (float)> used);
+    std::vector<std::unique_ptr<juce::ParameterAttachment>> grayOutAttachments;
     juce::Label title, blurb;
-    juce::ComboBox modSyncBox;
-    juce::Label modSyncLabel;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modSyncAttachment;
 
     // Per-effect output strip: rebinds to the selected effect's fxN_* params.
     juce::Label outCaption;
@@ -326,7 +377,8 @@ private:
         juce::Label label;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     };
-    OutKnob outKnobs[5]; // freq, pan, mix, gain, sweep amount
+    static constexpr int numOutKnobs = 5;
+    OutKnob outKnobs[numOutKnobs]; // freq, pan, mix, gain, sweep amount
     juce::ComboBox sweepBox;
     juce::Label sweepLabel;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> sweepAttachment;

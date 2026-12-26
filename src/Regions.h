@@ -342,34 +342,6 @@ inline Meter meterFromString (const juce::String& text, Meter fallback)
     return isSupported (m) ? m : fallback;
 }
 
-// --- how long a region can be -------------------------------------------------
-// Effects that play back recent audio read it from a 10 s capture (9.9 s
-// usable). How far back they reach grows with the region, so each has a
-// longest region that still sounds right; the rest work on live audio and
-// have none (0). Milliseconds, from the effect's current settings.
-constexpr double captureMs = 9900.0;
-inline double maxRegionMs (int effect, double tapestopSpeed, double stretchSpeed) noexcept
-{
-    switch (effect)
-    {
-        case 1: return captureMs * 2.0 * std::max (0.1, tapestopSpeed); // reads back length / (2 x speed)
-        case 3: return captureMs;                                       // reads back up to its length
-        case 5: return captureMs * 0.5;                                 // reads back twice its length
-        case 9: return stretchSpeed < 0.999 ? captureMs / (1.0 - stretchSpeed) : 0.0; // length x (1 - speed)
-        default: return 0.0;
-    }
-}
-
-// The same limit in ticks at a tempo (0 = none).
-inline std::int32_t maxRegionTicks (int effect, double bpm, double tapestopSpeed, double stretchSpeed) noexcept
-{
-    const double ms = maxRegionMs (effect, tapestopSpeed, stretchSpeed);
-    if (ms <= 0.0 || bpm <= 0.0)
-        return 0;
-    const double ticks = ms / (15000.0 / bpm) * ticksPerSixteenth;
-    return (std::int32_t) std::min (ticks, 2.0e9);
-}
-
 // --- handing regions to the audio thread ------------------------------------
 // A fixed-capacity copy of a region list: the audio thread reads it without
 // locks or allocation.

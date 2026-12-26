@@ -83,7 +83,7 @@ struct HeavyHarness
         const int total = ((int) (seconds * SR) / BLOCK) * BLOCK;
         std::vector<float> out ((size_t) total * 2), in ((size_t) total * 2);
         float inL[BLOCK], inR[BLOCK], outL[BLOCK], outR[BLOCK];
-        float* ins[2] = { inL, inR };
+        float* ins[4] = { inL, inR, inL, inR }; // 3 and 4: the dry path
         float* outs[2] = { outL, outR };
         for (int start = 0; start < total; start += BLOCK)
         {

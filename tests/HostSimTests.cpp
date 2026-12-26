@@ -490,7 +490,7 @@ TEST_CASE ("host: FX dice with a seed is reproducible", "[host][dice]")
         h.setParam ("seq_seed", seed);
         h.proc.randomizeFxKnobs();
         std::vector<float> values;
-        for (auto* id : { "fx_mod_freq", "fx_gate_rate", "fx3_pan", "fx7_post_freq" })
+        for (auto* id : { "g2_mod_freq", "g2_gate_step", "fx3_pan", "fx7_post_freq" })
             values.push_back (h.proc.apvts.getRawParameterValue (id)->load());
         return values;
     };
@@ -886,9 +886,11 @@ TEST_CASE ("timeline gestures snap to the chosen grid and stop at effect limits"
     REQUIRE (h.proc.getSongRegions().back() == glitch::Region { 8 * T16, 2 * T16, 7, false });
 
     // The reverser can't be stretched past what it can play back (at 120 BPM
-    // 4.95 s = 39.6 16ths).
+    // 15 s = 120 16ths).
     const auto most = h.proc.getMaxRegionTicks (5);
-    REQUIRE (most == (std::int32_t) (4950.0 / 125.0 * T16));
+    REQUIRE (most == 120 * T16);
+    REQUIRE (h.proc.getMaxRegionTicks (7) == 0);
+    REQUIRE (h.proc.getMaxRegionTicks (9) == most);
     view.drawRegion (5, 64 * T16, 65 * T16);
     view.resizeRegion (64 * T16, 64 * T16, 200 * T16);
     REQUIRE (h.proc.getSongRegions().back().length == most);
@@ -1122,7 +1124,7 @@ TEST_CASE ("host: LFO on crush rate audibly animates the crusher", "[host][lfo]"
         Harness h;
         h.playhead.playing = true;
         h.setAllSteps (6.0f); // crusher everywhere
-        h.setParam ("lfo1_target", (float) lfo::crushRate);
+        h.setParam ("lfo1_target", (float) lfo::crushFreq);
         h.setParam ("lfo1_rate", 2.0f); // 1/4
         h.setParam ("lfo1_depth", lfoDepth);
         h.run (0.3);
@@ -1133,6 +1135,154 @@ TEST_CASE ("host: LFO on crush rate audibly animates the crusher", "[host][lfo]"
     auto swept = runCrusher (1.0f);
     REQUIRE (allFinite (swept));
     REQUIRE (maxDiff (swept, still) > 0.05f);
+}
+
+TEST_CASE ("host: the delay rings once more after its region, and the host knows", "[host][fx]")
+{
+    Harness h;
+    REQUIRE (h.proc.getTailLengthSeconds() > 0.75); // 1/4D at 120 BPM
+    auto cells = std::vector<int> (16, 0);
+    cells[0] = 8;
+    h.proc.setLoopCells (cells);
+    h.setParam ("g2_delay_feedback", 0.95f);
+    h.playhead.playing = true;
+    h.run (0.13); // the 1/16 region
+    std::vector<float> in;
+    const auto tail = h.run (0.1, &in);
+    REQUIRE (maxDiff (tail, in) > 0.1f);
+    h.run (0.05);
+    const auto after = h.run (0.5, &in);
+    REQUIRE (maxDiff (after, in) < 0.001f);
+}
+
+TEST_CASE ("lfo targets: every knob of the finished effects and the master section has one", "[host][lfo]")
+{
+    Harness h;
+    const auto& targets = OpenGlitchAudioProcessor::lfoTargets();
+    REQUIRE ((int) targets.size() == lfo::numTargets);
+    std::set<juce::String> params, names;
+    for (const auto& t : targets)
+    {
+        INFO (t.name);
+        REQUIRE (names.insert (t.name).second); // the menu tells them apart by name
+        if (t.param.isNotEmpty())
+        {
+            REQUIRE (h.proc.apvts.getParameter (t.param) != nullptr);
+            REQUIRE (params.insert (t.param).second);
+        }
+    }
+    // Switches rather than knobs.
+    const std::set<juce::String> without { "g2_tape_mode", "g2_retrig_link", "g2_rev_bounce", "g2_lofi_type", "g2_str_keep_pitch" };
+    for (auto* p : h.proc.getParameters())
+    {
+        const auto id = dynamic_cast<juce::AudioProcessorParameterWithID*> (p)->paramID;
+        const bool effectKnob = id.startsWith ("g2_") && without.count (id) == 0;
+        const bool floatKnob = dynamic_cast<juce::AudioParameterFloat*> (p) != nullptr
+                               && (id.startsWith ("master_") || (id.startsWith ("fx") && ! id.startsWith ("fx_")));
+        INFO (id);
+        if (effectKnob || floatKnob)
+            REQUIRE (params.count (id) == 1);
+    }
+    // The enum and the list line up: the first and last of every section.
+    for (const auto& [target, param] : std::initializer_list<std::pair<int, const char*>> {
+             { lfo::chaos, "seq_chaos" }, { lfo::filterFreq, "master_lowpass" }, { lfo::volume, "master_volume" },
+             { lfo::tapeDown, "g2_tape_down" }, { lfo::tapeOut, "fx1_post_freq" },
+             { lfo::modFreq, "g2_mod_freq" }, { lfo::modRelease, "g2_mod_release" }, { lfo::modOut + lfo::outSweep, "fx2_sweep_amt" },
+             { lfo::retrigInitial, "g2_retrig_start" }, { lfo::retrigPitch, "g2_retrig_pitch" }, { lfo::retrigOut, "fx3_post_freq" },
+             { lfo::shuffleSize, "g2_shuf_size" }, { lfo::shuffleReverse, "g2_shuf_reverse" }, { lfo::shuffleOut, "fx4_post_freq" },
+             { lfo::reverseLength, "g2_rev_length" }, { lfo::reverseOut, "fx5_post_freq" },
+             { lfo::crushFreq, "g2_lofi_freq" }, { lfo::crushRelease, "g2_lofi_release" }, { lfo::crushOut, "fx6_post_freq" },
+             { lfo::gateStep, "g2_gate_step" }, { lfo::gateDuty, "g2_gate_duty" }, { lfo::gateOut, "fx7_post_freq" },
+             { lfo::delayTime, "g2_delay_time" }, { lfo::delayFeedback, "g2_delay_feedback" }, { lfo::delayOut + lfo::outGain, "fx8_gain" },
+             { lfo::stretchSpeed, "g2_str_speed" }, { lfo::stretchRelease, "g2_str_release" }, { lfo::stretchOut + lfo::outSweep, "fx9_sweep_amt" } })
+        REQUIRE (targets[(size_t) target].param == param);
+}
+
+TEST_CASE ("lfo targets: each one is heard, and only on its own effect", "[host][lfo]")
+{
+    const auto& targets = OpenGlitchAudioProcessor::lfoTargets();
+    auto render = [] (int effect, int target, float depth, bool retriggered = false)
+    {
+        Harness h;
+        h.playhead.playing = true;
+        auto cells = std::vector<int> (16, OpenGlitchAudioProcessor::tieValue);
+        cells[0] = effect;
+        if (retriggered)
+            std::fill (cells.begin(), cells.end(), effect);
+        h.proc.setLoopCells (cells);
+        h.setParam ("seq_seed", 3.0f);
+        // Everything in use, so that every knob matters.
+        const auto fx = "fx" + juce::String (effect) + "_";
+        h.setParam (fx + "post_mode", 1.0f);
+        h.setParam (fx + "sweep_shape", 3.0f);
+        h.setParam (fx + "sweep_amt", 1.0f);
+        h.setParam (fx + "mix", 0.7f);
+        h.setParam ("master_drive", 4.0f);
+        h.setParam ("master_drive_mix", 0.5f);
+        h.setParam ("master_reso", 0.4f);
+        h.setParam ("master_lowpass", 2000.0f);
+        h.setParam ("master_filter_mix", 0.5f);
+        h.setParam ("master_sweep_shape", 3.0f);
+        h.setParam ("master_mix", 0.5f);
+        h.setParam ("g2_tape_down", 6.0f);
+        h.setParam ("g2_tape_up", 6.0f);
+        h.setParam ("g2_tape_mode", 0.0f);
+        h.setParam ("g2_mod_fm", 800.0f);
+        h.setParam ("g2_mod_osc", 0.3f);
+        h.setParam ("g2_retrig_link", 0.0f);
+        h.setParam ("g2_retrig_end", 6.0f);
+        h.setParam ("g2_retrig_decay", 0.5f);
+        h.setParam ("g2_shuf_reverse", 0.5f);
+        h.setParam ("g2_rev_length", 8.0f);
+        h.setParam ("g2_lofi_fm", 3000.0f);
+        h.setParam ("g2_str_gm", 20.0f);
+        h.setParam ("lfo1_rate", 2.0f); // 1/4
+        h.setParam ("lfo1_target", (float) target);
+        h.setParam ("lfo1_depth", depth);
+        auto out = h.run (1.9);
+        REQUIRE (allFinite (out));
+        return out;
+    };
+    std::vector<std::vector<float>> still;
+    for (int effect = 1; effect <= 9; ++effect)
+        still.push_back (render (effect, 0, 0.0f));
+    for (int target = lfo::chaos; target < lfo::lfo1Rate; ++target)
+    {
+        INFO (targets[(size_t) target].name);
+        int effect = 1; // the master section works on any
+        for (int e = 1; e <= 9; ++e)
+            if (targets[(size_t) target].menu == glitch::effectName (e))
+                effect = e;
+        if (target == lfo::chaos)
+            continue; // picks other effects, at the next region
+        if (target == lfo::stepEnv || target == lfo::smooth) // taken up at each region's start
+        {
+            REQUIRE (maxDiff (render (effect, target, 1.0f, true), render (effect, target, 0.0f, true)) > 0.003f);
+            continue;
+        }
+        REQUIRE (maxDiff (render (effect, target, 1.0f), still[(size_t) effect - 1]) > 0.003f);
+        if (target > lfo::volume)
+            REQUIRE (maxDiff (render (effect % 9 + 1, target, 1.0f), still[(size_t) (effect % 9)]) < 1.0e-6f);
+    }
+}
+
+TEST_CASE ("lfo targets: the menu groups them, and picking one sets the parameter", "[host][ui][lfo]")
+{
+    Harness h;
+    LfoPanel panel (h.proc);
+    std::vector<juce::ComboBox*> boxes;
+    for (auto* child : panel.getChildren())
+        if (auto* box = dynamic_cast<juce::ComboBox*> (child); box != nullptr && box->getItemText (0) == "Off")
+            boxes.push_back (box);
+    REQUIRE (boxes.size() == 2);
+    REQUIRE (boxes[0]->getNumItems() == lfo::lfo1Rate);
+    REQUIRE (boxes[1]->getNumItems() == lfo::numTargets);
+    for (int target : { (int) lfo::delayTime, (int) lfo::tapeDown, (int) lfo::stretchOut })
+    {
+        boxes[0]->setSelectedId (target + 1, juce::sendNotificationSync);
+        REQUIRE ((int) h.proc.apvts.getRawParameterValue ("lfo1_target")->load() == target);
+        REQUIRE (boxes[0]->getText() == OpenGlitchAudioProcessor::lfoTargets()[(size_t) target].name);
+    }
 }
 
 TEST_CASE ("host: filter sweeps and master volume are audible", "[host][sweep]")
@@ -1412,6 +1562,430 @@ struct DirtyCounter : juce::AudioProcessorListener
     }
 };
 
+// ---------------------------------------------------------------------------
+// The effects and their controls
+// ---------------------------------------------------------------------------
+TEST_CASE ("effects: every one sounds as it comes", "[host][fx]")
+{
+    for (int effect = 1; effect <= 9; ++effect)
+    {
+        INFO ("effect " << effect);
+        Harness h;
+        h.setParam ("seq_seed", 3.0f);
+        auto cells = std::vector<int> (16, OpenGlitchAudioProcessor::tieValue);
+        cells[0] = effect;
+        h.proc.setLoopCells (cells);
+        h.playhead.playing = true;
+        std::vector<float> in;
+        const auto out = h.run (2.0, &in);
+        REQUIRE (allFinite (out));
+        REQUIRE (maxDiff (out, in) > 0.05f);
+    }
+}
+
+TEST_CASE ("stretcher: KEEP PITCH is on to begin with, and grays out the grains when off", "[host][ui]")
+{
+    Harness h;
+    EffectPanel panel (h.proc.apvts);
+    auto child = [&] (const char* id) { return panel.findChildWithID (id); };
+    auto* keep = dynamic_cast<juce::Button*> (child ("g2_str_keep_pitch"));
+    auto* more = dynamic_cast<juce::Button*> (child ("moreControls"));
+    REQUIRE (keep != nullptr);
+    REQUIRE_FALSE (keep->isVisible());
+    panel.setEffect (9);
+    REQUIRE (keep->isVisible());
+    REQUIRE (keep->getToggleState());
+    for (auto* id : { "g2_str_speed", "g2_str_grain", "g2_str_smooth" })
+        REQUIRE (child (id)->isVisible());
+    for (auto* id : { "g2_str_gm", "g2_str_attack", "g2_str_release" })
+        REQUIRE_FALSE (child (id)->isVisible());
+
+    more->onClick();
+    REQUIRE_FALSE (keep->isVisible());
+    REQUIRE_FALSE (child ("g2_str_speed")->isVisible());
+    for (auto* id : { "g2_str_gm", "g2_str_attack", "g2_str_release" })
+        REQUIRE (child (id)->isVisible());
+    REQUIRE_FALSE (child ("g2_str_attack")->isEnabled()); // GM is 0
+    h.setParam ("g2_str_gm", 10.0f);
+    REQUIRE (child ("g2_str_attack")->isEnabled());
+
+    keep->setToggleState (false, juce::sendNotificationSync);
+    REQUIRE (h.proc.apvts.getRawParameterValue ("g2_str_keep_pitch")->load() < 0.5f);
+    for (auto* id : { "g2_str_grain", "g2_str_smooth", "g2_str_gm", "g2_str_attack", "g2_str_release" })
+        REQUIRE_FALSE (child (id)->isEnabled());
+    REQUIRE (child ("g2_str_speed")->isEnabled());
+    keep->setToggleState (true, juce::sendNotificationSync);
+    REQUIRE (child ("g2_str_release")->isEnabled());
+}
+
+TEST_CASE ("shuffler: playback starting on it doesn't replay the last take", "[host]")
+{
+    Harness h;
+    h.setAllSteps (4.0f);
+    h.setParam ("seq_seed", 4.0f);
+    h.run (1.0); // stopped, with sound coming in
+    h.playhead.playing = true;
+    std::vector<float> in;
+    const auto first = h.run (0.1, &in); // inside the first 1/16
+    REQUIRE (maxDiff (first, in) < 0.02f);
+}
+
+TEST_CASE ("reverser: BOUNCE is off to begin with, and the button turns it on", "[host][ui]")
+{
+    Harness h;
+    EffectPanel panel (h.proc.apvts);
+    auto* bounce = dynamic_cast<juce::Button*> (panel.findChildWithID ("g2_rev_bounce"));
+    REQUIRE (bounce != nullptr);
+    panel.setEffect (4);
+    REQUIRE_FALSE (bounce->isVisible());
+    panel.setEffect (5);
+    REQUIRE (bounce->isVisible());
+    REQUIRE_FALSE (bounce->getToggleState());
+    bounce->setToggleState (true, juce::sendNotificationSync);
+    REQUIRE (h.proc.apvts.getRawParameterValue ("g2_rev_bounce")->load() > 0.5f);
+}
+
+TEST_CASE ("smooth: 1 ms to begin with and at least, and longer blends the regions", "[host][smooth]")
+{
+    Harness h;
+    auto* p = h.proc.apvts.getParameter ("seq_smooth");
+    REQUIRE (p != nullptr);
+    REQUIRE (std::abs (h.proc.apvts.getRawParameterValue ("seq_smooth")->load() - 1.0f) < 1.0e-6f);
+    REQUIRE (std::abs (p->convertFrom0to1 (0.0f) - 1.0f) < 1.0e-6f);
+    auto render = [] (float ms)
+    {
+        Harness rig;
+        rig.setAllSteps (0.0f);
+        rig.setSteps ({ { 3, 6 }, { 4, 7 }, { 8, 5 } });
+        if (ms > 0.0f)
+            rig.setParam ("seq_smooth", ms);
+        rig.playhead.playing = true;
+        return rig.run (1.5);
+    };
+    const auto untouched = render (0.0f);
+    REQUIRE (maxDiff (untouched, render (1.0f)) < 1.0e-6f);
+    REQUIRE (maxDiff (untouched, render (30.0f)) > 0.05f);
+}
+
+TEST_CASE ("time knobs: smooth and in ms with Snap off, note to note otherwise", "[host][ui][snap]")
+{
+    Harness h;
+    h.playhead.bpm = 120.0;
+    h.run (0.05);
+    EffectPanel panel (h.proc.apvts);
+    auto refresh = [&] { panel.refreshLengths (h.proc.getTimelineSnap(), h.proc.getDisplayBpm()); };
+    auto raw = [&] (const char* id) { return h.proc.apvts.getRawParameterValue (id)->load(); };
+    auto slider = [&] (const char* id) { return dynamic_cast<juce::Slider*> (panel.findChildWithID (id)); };
+    auto text = [&] (const char* id) { auto* s = slider (id); return s->getTextFromValue (s->getValue()); };
+    refresh();
+    auto* time = slider ("g2_delay_time");
+    const double sixteenth = time->getValue();
+    REQUIRE (text ("g2_delay_time") == "1/16");
+    time->setValue (sixteenth + 0.3, juce::sendNotificationSync);
+    REQUIRE (std::abs (time->getValue() - sixteenth) < 1.0e-6);
+    REQUIRE (time->getInterval() > 0.5);
+    const double longest = time->getMinimum(), shortest = time->getMaximum();
+
+    h.proc.setTimelineSnap (glitch::Snap::off);
+    refresh();
+    REQUIRE (text ("g2_delay_time") == "125 ms");
+    REQUIRE (text ("g2_tape_up") == "2000 ms");
+    REQUIRE (text ("g2_rev_length") == "Region"); // follows the region, so there is no time to show
+    REQUIRE (! (std::abs (time->getMinimum() - longest) > 0.0));
+    REQUIRE (! (std::abs (time->getMaximum() - shortest) > 0.0));
+    for (const char* id : { "g2_tape_up", "g2_retrig_start", "g2_retrig_end", "g2_shuf_size", "g2_gate_step", "g2_delay_time" })
+    {
+        INFO (id);
+        REQUIRE (text (id).endsWith (" ms"));
+        const double from = slider (id)->getValue();
+        slider (id)->setValue (from + 0.3, juce::sendNotificationSync);
+        REQUIRE (std::abs ((double) raw (id) - from - 0.3) < 1.0e-4);
+    }
+    REQUIRE (raw ("g2_retrig_link") < 0.5f); // FINAL moved on its own
+    time->setValue (time->getValueFromText ("100 ms"), juce::sendNotificationSync);
+    REQUIRE (text ("g2_delay_time") == "100 ms");
+    REQUIRE (std::abs (time->getValueFromText ("0.1 s") - time->getValue()) < 1.0e-4);
+    REQUIRE (std::abs (time->getValueFromText ("1/16") - sixteenth) < 1.0e-6);
+    const float smooth = raw ("g2_delay_time");
+
+    // It keeps its place in the beat, so the time shown follows the tempo.
+    h.playhead.bpm = 60.0;
+    h.run (0.05);
+    refresh();
+    REQUIRE (text ("g2_delay_time") == "200 ms");
+
+    // Saved and loaded as it is.
+    juce::MemoryBlock state;
+    h.proc.getStateInformation (state);
+    Harness other;
+    other.proc.setStateInformation (state.getData(), (int) state.getSize());
+    REQUIRE (std::abs (other.proc.apvts.getRawParameterValue ("g2_delay_time")->load() - smooth) < 1.0e-4f);
+
+    // Snap on shows the nearest note; off again, nothing was lost.
+    h.proc.setTimelineSnap (glitch::Snap::eighth);
+    refresh();
+    REQUIRE (text ("g2_delay_time").startsWith ("1/"));
+    REQUIRE (std::abs (time->getValue() - std::round (time->getValue())) < 1.0e-6);
+    h.proc.setTimelineSnap (glitch::Snap::off);
+    refresh();
+    REQUIRE (std::abs (time->getValue() - (double) smooth) < 1.0e-4);
+}
+
+TEST_CASE ("time knobs: a length between two notes is heard only with Snap off", "[host][snap]")
+{
+    auto render = [] (glitch::Snap snap, float move)
+    {
+        Harness h;
+        h.proc.setTimelineSnap (glitch::Snap::off);
+        h.setAllSteps (7.0f);
+        h.setParam ("g2_gate_step", h.proc.apvts.getRawParameterValue ("g2_gate_step")->load() + move);
+        h.proc.setTimelineSnap (snap);
+        h.playhead.playing = true;
+        return h.run (1.0);
+    };
+    const auto note = render (glitch::Snap::sixteenth, 0.0f);
+    REQUIRE (maxDiff (note, render (glitch::Snap::off, 0.0f)) < 1.0e-6f);
+    REQUIRE (maxDiff (note, render (glitch::Snap::sixteenth, 0.4f)) < 1.0e-6f);
+    REQUIRE (maxDiff (note, render (glitch::Snap::off, 0.4f)) > 0.05f);
+}
+
+TEST_CASE ("retrigger: the link ties FINAL to INITIAL until FINAL moves", "[host][ui]")
+{
+    Harness h;
+    EffectPanel panel (h.proc.apvts);
+    auto value = [&] (const char* id) { return juce::roundToInt (h.proc.apvts.getRawParameterValue (id)->load()); };
+    auto* link = dynamic_cast<juce::Button*> (panel.findChildWithID ("retrigLink"));
+    REQUIRE (link != nullptr);
+    REQUIRE (link->isVisible());
+    const int initial = value ("g2_retrig_start");
+    REQUIRE (value ("g2_retrig_link") == 1); // the default
+    REQUIRE (link->getToggleState());
+    REQUIRE (value ("g2_retrig_end") == initial);
+    REQUIRE_FALSE (panel.findChildWithID ("g2_retrig_glide")->isEnabled());
+
+    link->onClick(); // unlinked, FINAL is free
+    h.setParam ("g2_retrig_end", (float) initial - 2.0f);
+    REQUIRE (value ("g2_retrig_link") == 0);
+    REQUIRE (value ("g2_retrig_start") == initial);
+    REQUIRE (panel.findChildWithID ("g2_retrig_glide")->isEnabled());
+
+    link->onClick(); // FINAL snaps to INITIAL
+    REQUIRE (link->getToggleState());
+    REQUIRE (value ("g2_retrig_start") == initial);
+    REQUIRE (value ("g2_retrig_end") == initial);
+    REQUIRE_FALSE (panel.findChildWithID ("g2_retrig_glide")->isEnabled());
+
+    h.setParam ("g2_retrig_start", 5.0f); // they move together
+    REQUIRE (value ("g2_retrig_end") == 5);
+    REQUIRE (value ("g2_retrig_link") == 1);
+
+    h.setParam ("seq_seed", 11.0f); // the dice keep the link
+    h.proc.randomizeFxKnobs();
+    REQUIRE (value ("g2_retrig_link") == 1);
+    REQUIRE (value ("g2_retrig_end") == value ("g2_retrig_start"));
+
+    h.setParam ("g2_retrig_start", 5.0f);
+    h.setParam ("g2_retrig_end", 8.0f); // FINAL on its own breaks it
+    REQUIRE (value ("g2_retrig_link") == 0);
+    REQUIRE_FALSE (link->getToggleState());
+    REQUIRE (value ("g2_retrig_start") == 5);
+    REQUIRE (value ("g2_retrig_end") == 8);
+
+    panel.setEffect (1);
+    REQUIRE_FALSE (link->isVisible());
+}
+
+TEST_CASE ("retrigger: loading an unlinked session keeps both lengths, with the panel open", "[host][ui][state]")
+{
+    for (int start : { 5, 12 })
+        for (int end : { 5, 8 })
+        {
+            Harness saved;
+            saved.setParam ("g2_retrig_link", 0.0f);
+            saved.setParam ("g2_retrig_start", (float) start);
+            saved.setParam ("g2_retrig_end", (float) end);
+            juce::MemoryBlock state;
+            saved.proc.getStateInformation (state);
+
+            Harness h; // starts linked
+            EffectPanel panel (h.proc.apvts);
+            h.proc.setStateInformation (state.getData(), (int) state.getSize());
+            auto value = [&] (const char* id) { return juce::roundToInt (h.proc.apvts.getRawParameterValue (id)->load()); };
+            REQUIRE (value ("g2_retrig_link") == 0);
+            REQUIRE (value ("g2_retrig_start") == start);
+            REQUIRE (value ("g2_retrig_end") == end);
+        }
+}
+
+TEST_CASE ("retrigger: linked without an editor, automating INITIAL moves every repeat", "[host]")
+{
+    auto render = [] (bool linked)
+    {
+        Harness h;
+        auto cells = std::vector<int> (16, OpenGlitchAudioProcessor::tieValue);
+        cells[0] = 3;
+        h.proc.setLoopCells (cells);
+        const auto& notes = glitch2::retrigNotes();
+        h.setParam ("g2_retrig_start", (float) glitch2::indexOf (notes, "1/32"));
+        h.setParam ("g2_retrig_end", (float) glitch2::indexOf (notes, linked ? "1/8" : "1/32"));
+        h.setParam ("g2_retrig_link", linked ? 1.0f : 0.0f);
+        h.playhead.playing = true;
+        return h.run (1.5);
+    };
+    REQUIRE (maxDiff (render (true), render (false)) < 1e-6f);
+}
+
+TEST_CASE ("retrigger: GLIDE starts at 100% and goes to 200%", "[host]")
+{
+    Harness h;
+    auto* glide = h.proc.apvts.getParameter ("g2_retrig_glide");
+    REQUIRE (std::abs (h.proc.apvts.getRawParameterValue ("g2_retrig_glide")->load() - 1.0f) < 1e-6f);
+    REQUIRE (glide->getCurrentValueAsText() == "100 %");
+    glide->setValueNotifyingHost (1.0f);
+    REQUIRE (glide->getCurrentValueAsText() == "200 %");
+}
+
+TEST_CASE ("modulator: MORE swaps in the extra knobs and keeps FREQ and FREQ MOD", "[host][ui]")
+{
+    Harness h;
+    EffectPanel panel (h.proc.apvts);
+    auto visible = [&] (const char* id) { return panel.findChildWithID (id)->isVisible(); };
+    auto* more = dynamic_cast<juce::Button*> (panel.findChildWithID ("moreControls"));
+    REQUIRE (more != nullptr);
+    REQUIRE_FALSE (more->isVisible()); // the panel opens on Retrigger
+
+    panel.setEffect (2);
+    REQUIRE (more->isVisible());
+    for (bool showingMore : { false, true, false })
+    {
+        REQUIRE (visible ("g2_mod_freq"));
+        REQUIRE (visible ("g2_mod_fm"));
+        REQUIRE (visible ("g2_mod_depth") == ! showingMore);
+        for (auto* id : { "g2_mod_osc", "g2_mod_spread", "g2_mod_attack", "g2_mod_release" })
+            REQUIRE (visible (id) == showingMore);
+        more->onClick();
+    }
+    panel.setEffect (3); // leaving the effect closes it
+    panel.setEffect (2);
+    REQUIRE (visible ("g2_mod_depth"));
+
+    // Knobs that do nothing are grayed out.
+    auto enabled = [&] (const char* id) { return panel.findChildWithID (id)->isEnabled(); };
+    REQUIRE (enabled ("g2_mod_freq"));
+    REQUIRE_FALSE (enabled ("g2_mod_attack"));
+    h.setParam ("fx_mod_sync", 3.0f);
+    h.setParam ("g2_mod_fm", -200.0f);
+    REQUIRE_FALSE (enabled ("g2_mod_freq"));
+    REQUIRE (enabled ("g2_mod_attack"));
+    REQUIRE (enabled ("g2_mod_release"));
+}
+
+TEST_CASE ("crusher: FREQ and BITS up front, frequency modulation behind MORE", "[host][ui]")
+{
+    Harness h;
+    EffectPanel panel (h.proc.apvts);
+    auto visible = [&] (const char* id) { return panel.findChildWithID (id)->isVisible(); };
+    auto enabled = [&] (const char* id) { return panel.findChildWithID (id)->isEnabled(); };
+    auto* more = dynamic_cast<juce::Button*> (panel.findChildWithID ("moreControls"));
+    panel.setEffect (6);
+    REQUIRE (more->isVisible());
+    for (bool showingMore : { false, true, false })
+    {
+        REQUIRE (visible ("g2_lofi_freq"));
+        REQUIRE (visible ("g2_lofi_bits") == ! showingMore);
+        for (auto* id : { "g2_lofi_fm", "g2_lofi_attack", "g2_lofi_release" })
+            REQUIRE (visible (id) == showingMore);
+        more->onClick();
+    }
+    REQUIRE_FALSE (enabled ("g2_lofi_attack"));
+    h.setParam ("g2_lofi_fm", 3000.0f);
+    REQUIRE (enabled ("g2_lofi_attack"));
+
+    REQUIRE (juce::roundToInt (h.proc.apvts.getRawParameterValue ("g2_lofi_freq")->load()) == 4000);
+    auto* bits = h.proc.apvts.getParameter ("g2_lofi_bits");
+    REQUIRE (juce::roundToInt (bits->convertFrom0to1 (0.0f)) == 1);
+    REQUIRE (juce::roundToInt (bits->convertFrom0to1 (bits->getDefaultValue())) == 8);
+    REQUIRE (juce::roundToInt (bits->convertFrom0to1 (1.0f)) == 16);
+}
+
+TEST_CASE ("modulator: SYNC follows the tempo and the meter, loudest on the beat", "[host][modulator]")
+{
+    // The gain the ring modulator applies, against the cosine it should be.
+    auto worstError = [] (float sync, double bpm, double cyclesPerQuarter, int numerator)
+    {
+        Harness h;
+        h.playhead.bpm = bpm;
+        h.playhead.meterNumerator = numerator;
+        h.playhead.meterDenominator = 4;
+        h.setParam ("fx_mod_sync", sync);
+        auto cells = std::vector<int> (16, OpenGlitchAudioProcessor::tieValue);
+        cells[0] = 2;
+        h.proc.setLoopCells (cells);
+        h.playhead.playing = true;
+        std::vector<float> in;
+        const auto out = h.run (1.4, &in);
+        float worst = 0.0f;
+        for (size_t i = 2 * 4800; i < out.size(); ++i)
+        {
+            const double quarters = (double) (i / 2) / Harness::SR * bpm / 60.0;
+            const double gain = std::cos (2.0 * juce::MathConstants<double>::pi * cyclesPerQuarter * quarters);
+            worst = std::max (worst, std::abs (out[i] - in[i] * (float) gain));
+        }
+        return worst;
+    };
+    REQUIRE (worstError (1.0f, 120.0, 4.0, 4) < 0.02f);   // 1/16
+    REQUIRE (worstError (3.0f, 97.0, 1.0, 4) < 0.02f);    // 1/4
+    REQUIRE (worstError (5.0f, 120.0, 0.25, 4) < 0.02f);  // a bar: 0.5 Hz
+    REQUIRE (worstError (5.0f, 120.0, 1.0 / 3.0, 3) < 0.02f);
+}
+
+TEST_CASE ("tapestop: SPEED UP is grayed out only in Stop mode", "[host][ui]")
+{
+    Harness h;
+    EffectPanel panel (h.proc.apvts);
+    auto* speedUp = panel.findChildWithID ("g2_tape_up");
+    auto* slowDown = panel.findChildWithID ("g2_tape_down");
+    REQUIRE (speedUp != nullptr);
+    REQUIRE (slowDown != nullptr);
+    REQUIRE_FALSE (speedUp->isEnabled()); // Stop is the default
+    for (int mode : { 0, 1, 2, 3, 1 })
+    {
+        INFO ("mode " << mode);
+        h.setParam ("g2_tape_mode", (float) mode);
+        REQUIRE (speedUp->isEnabled() == (mode != 1));
+        REQUIRE (slowDown->isEnabled());
+    }
+}
+
+TEST_CASE ("chaos: plays effects on an empty grid, the same ones for the same seed", "[host][seq]")
+{
+    auto render = [] (float seed, float chaos)
+    {
+        Harness h;
+        h.setAllSteps (0.0f);
+        h.setParam ("seq_seed", seed);
+        h.setParam ("seq_chaos", chaos);
+        h.playhead.playing = true;
+        return h.run (2.0);
+    };
+    const auto a = render (5.0f, 1.0f);
+    REQUIRE (maxDiff (a, render (5.0f, 0.0f)) > 0.05f);
+    REQUIRE (maxDiff (a, render (5.0f, 1.0f)) < 1.0e-6f);
+    REQUIRE (maxDiff (a, render (6.0f, 1.0f)) > 0.01f);
+}
+
+TEST_CASE ("state: the effects' knobs are saved", "[host][state]")
+{
+    Harness h, other;
+    h.setParam ("g2_retrig_decay", 0.4f);
+    h.setParam ("g2_str_keep_pitch", 0.0f);
+    juce::MemoryBlock state;
+    h.proc.getStateInformation (state);
+    other.proc.setStateInformation (state.getData(), (int) state.getSize());
+    REQUIRE (std::abs (other.proc.apvts.getRawParameterValue ("g2_retrig_decay")->load() - 0.4f) < 0.001f);
+    REQUIRE (other.proc.apvts.getRawParameterValue ("g2_str_keep_pitch")->load() < 0.5f);
+}
+
 TEST_CASE ("undo: an edit undoes and redoes, and tells the host", "[host][undo]")
 {
     Harness h;
@@ -1611,7 +2185,16 @@ std::vector<ParityScenario> parityScenarios()
     song[24] = 7; song[25] = 10; song[30] = 1; song[31] = 10; song[32] = 10;
     song[40] = 9; song[41] = 10; song[42] = 10; song[43] = 10; song[50] = 6; song[60] = 8;
 
-    auto base = [] (Harness& h) { h.setParam ("seq_seed", 7.0f); h.playhead.playing = true; };
+    auto base = [] (Harness& h)
+    {
+        for (int n = 1; n <= 9; ++n)
+            h.setParam ("fx" + juce::String (n) + "_post_freq", 2000.0f);
+        // This guards the patch, so the effects in front of it leave the input alone.
+        for (int n = 1; n <= 9; ++n)
+            h.setParam ("fx" + juce::String (n) + "_mix", 0.0f);
+        h.setParam ("seq_seed", 7.0f);
+        h.playhead.playing = true;
+    };
 
     return {
         { "loop_demo", [=] (Harness& h) { base (h); }, {}, 4.0 },

@@ -6,15 +6,16 @@ lives in [PARITY.md](PARITY.md).
 
 ## Big picture
 
-The DSP is a Pure Data patch (`pd/main.pd` plus abstractions, editable in
+The nine effects are C++ (`src/Glitch2Engine.h`). Everything after them is a
+Pure Data patch (`pd/main.pd` plus abstractions, editable in
 plain Pd-vanilla) compiled to C by [hvcc](https://github.com/Wasted-Audio/hvcc)
 at CMake configure time, built as a static library, and wrapped in JUCE 8
 (processor + custom GUI). Editing any patch file re-runs hvcc automatically
 on the next build.
 
 - `pd/glitch_clock.pd` — the 16-step sequencer
-- `pd/fx_*.pd` — the nine effects plus dry
-- `pd/glitch_post.pd` — the per-effect output stage
+- `pd/fx_dry.pd` — the input from the effects
+- `pd/glitch_post.pd` — the step envelope
 - `pd/glitch_master.pd` — master drive / filter / mix
 - `src/` — JUCE processor and editor
 - `tools/` — headless screenshot renderer and demo-audio renderer
@@ -48,30 +49,29 @@ and played through a piecewise-linear warp within each 8th, so an off-beat
 timeline draws the same warp: when swing changes, the off-beat lines and
 the regions snapped to them move together.
 
-Reader effects tap a shared 10 s capture buffer, which caps how long some
-regions can be: TapeStop 2·speed·D, Retrigger D, Reverser D/2 and Stretcher
-D/(1 − speed), where D is 9.9 s. The editor won't let a region be drawn or
+OpenGlitch's Stretcher reads a 10 s capture buffer, which caps its regions at
+D/(1 − speed), where D is 9.9 s; some C++ effects stop at 15 s (see below). The editor won't let a region be drawn or
 resized past its effect's limit at the current tempo (the length readout
 turns red at MAX); if the tempo drops later, playback cuts the region at
 the limit.
 
 ## Sequencer and effects
 
-Nine effects; only one sounds at a time, gated in with equal-power
-crossfades (De-Click, 1–30 ms). Effect indices:
+Nine effects; only one sounds at a time, faded in with a
+crossfade (SMOOTH, 1–30 ms). Effect indices:
 
 | # | Effect | Character | Controls |
 |---|--------|-----------|----------|
 | 0 | Dry | untouched input | — |
-| 1 | TapeStop | slows to a stop across the step | `fx_tapestop_speed` |
-| 2 | Modulator | ring mod, tremolo → metallic | `fx_mod_freq` |
-| 3 | Retrigger | loops the step's first slice | `fx_retrigger_rate`, `fx_retrigger_pitch` |
-| 4 | Shuffler | swaps in a random earlier step | `fx_shuffle_range` |
-| 5 | Reverser | plays recent audio backwards, per-channel amounts | `fx_rev_left`, `fx_rev_right` |
-| 6 | Crusher | sample-rate crush + bit depth + drive | `fx_crush_rate`, `fx_crush_drive`, `fx_crush_bits` |
-| 7 | Gater | rhythmic chopper | `fx_gate_rate`, `fx_gate_duty` |
-| 8 | Delay | tempo-synced damped echo, tails ring past the step | `fx_delay_div`, `fx_delay_feedback` |
-| 9 | Stretcher | tape-style half-speed drag | `fx_stretch_speed` |
+| 1 | TapeStop | slows to a stop across the region (C++ only, see below) | `g2_tape_down`, `g2_tape_up`, `g2_tape_mode` |
+| 2 | Modulator | ring mod, tremolo → metallic (C++ only) | `g2_mod_freq`, `g2_mod_depth`, `g2_mod_fm`, `fx_mod_sync`; behind MORE: `g2_mod_osc`, `_spread`, `_attack`, `_release` |
+| 3 | Retrigger | repeats the start of the region (C++ only) | `g2_retrig_start`, `_end`, `_link`, `_glide`, `_decay`, `_pitch` |
+| 4 | Shuffler | plays recent slices in random order (C++ only) | `g2_shuf_size`, `_range`, `_reverse` |
+| 5 | Reverser | plays what came before the region backwards (C++ only) | `g2_rev_length`, `g2_rev_bounce` |
+| 6 | Crusher | lower sample rate and bit depth (C++ only) | `g2_lofi_freq`, `_bits`, `_type`; behind MORE: `_fm`, `_attack`, `_release` |
+| 7 | Gater | rhythmic chopper (C++ only) | `g2_gate_step`, `_smooth`, `_duty` |
+| 8 | Delay | tempo-synced damped echo that rings once more, half as loud, after the region (C++ only) | `g2_delay_time`, `g2_delay_feedback` |
+| 9 | Stretcher | slows time, in grains or like tape | `g2_str_speed`, `_grain`, `_smooth`, `_keep_pitch`; behind MORE: `_gm`, `_attack`, `_release` |
 
 Step parameters carry an 11th choice ("Tie") for **spans**: tied steps don't
 re-trigger — a tape stop winds down across the whole span, a retrigger keeps
@@ -83,8 +83,7 @@ pattern with a musically weighted random grid (occasionally tying spans);
 the second die (amber pips) rolls the same way without rests, so effects
 cover the whole pattern (in Song mode, the bars on screen) with no dry gaps;
 the FX randomiser dices every effect knob and output strip, with a non-zero
-Seed making rolls reproducible and advancing per press. The Delay's bus
-input (not its wet output) is gated, so its tail rings out past the step.
+Seed making rolls reproducible and advancing per press.
 
 **Modes:** `seq_mode` (automatable) picks **Loop** or **Song**. Loop plays
 the pattern on repeat. Song plays a song-long region list (16,384 16ths, about 34 minutes at
@@ -114,12 +113,52 @@ record into the active slot; shift-click a slot copies the current pattern
 there; `<` `>` rotate the grid within its length. Four factory templates
 (stutter, buildup, halftime wreck, ambient smear) sit on T1–T4.
 
+## The effects
+
+Each effect takes the best of OpenGlitch's original version and Glitch 2's.
+The Modulator is Glitch 2's plus OpenGlitch's tempo sync.
+The Retrigger is Glitch 2's plus OpenGlitch's pitch: pitched up, a repeat
+needs more audio than has gone by, so it starts before the region and ends
+where an unpitched one would. Its two lengths start linked, which gives
+OpenGlitch's steady repeats. The Shuffler is Glitch 2's slicing with one slice length, and
+OpenGlitch's way of choosing: every slice in range is equally likely, the live
+one included, and the range reaches back before the region (but not before
+playback started). A slice picked to play backwards is always an earlier one.
+The Reverser is OpenGlitch's: one pass backwards from the region's start, or a
+new one every LENGTH. Anything from before playback started is silence. BOUNCE
+is closer to Glitch 2's: back for half of LENGTH and forwards for the other
+half, over and over the same audio, but from before the region, not inside it.
+The Crusher is Glitch 2's, with bit depths up to 16.
+The Gater has Glitch 2's soft edges and note lengths with OpenGlitch's duty, in
+place of a drawn pattern of levels. A step is one chop, on and off.
+The Delay has OpenGlitch's darkening repeats and Glitch 2's note lengths and
+tape-like glide to a new time. FEEDBACK also sets the first echo's level. When
+its region ends, the echoes stop repeating and what is in the line plays out
+once at half level, over whatever comes next, so they are gone one TIME later.
+The Stretcher is Glitch 2's grains without the jitter. With KEEP PITCH off it
+plays the recording at SPEED instead, as OpenGlitch's did, so the pitch drops too.
+
+They live in `src/Glitch2Engine.h`, free of JUCE and Pd. The engine sits in
+front of the patch (inputs 3 and 4 of `main.pd`). It passes the input through
+untouched until a region triggers an effect. It has the effects' output strips
+(a four-pole filter with Glitch 2's default resonance) and the fades between
+regions: SMOOTH sets them, up to the region's own length, with 1 ms as default
+and minimum. The Delay fades what it takes in the same way.
+
+Its other effects start clean at every trigger and know only the audio since
+then. TapeStop, Reverser and Stretcher regions can be 15 s long; the others have no limit.
+
+Defaults are mostly Glitch 2's. The exceptions: Retrigger's glide and decay go by the
+region's length (0 to 200%) instead of a note length, TapeStop winds down across
+the whole region (Glitch 2 itself: a 1/4 note), and the Crusher starts at 4 kHz
+(Glitch 2 itself: 11025 Hz).
+
+Chaos is rolled in the processor, not the patch, which only counts steps.
+
 ## Output stages
 
-Every effect has its own output strip — filter (Off/LP/HP/BP + freq), pan,
-mix, gain — like the original's column strips. It is implemented as one
-shared post stage that snaps to whichever effect fires (only one sounds at
-a time); live tweaks stream instantly. Filter sweep envelopes (Down / Up /
+Every effect has its own output strip — filter (Off/LP/HP/BP/BS + freq), pan,
+mix, gain — like the original's column strips, applied by the engine. Filter sweep envelopes (Down / Up /
 Tri / Sine / Square) sweep the cutoff across each step in octaves, per
 effect and on the master filter.
 
@@ -132,9 +171,13 @@ tracks are supported: mono in is duplicated, mono out averaged.
 ## LFOs
 
 Two tempo-synced LFOs (sine / tri / saw / square / S&H random, 1/16 to
-4 bars, ppq-locked to the DAW bar). Targets: filter freq, drive, chaos, mod
-freq, retrigger pitch, gate duty — and LFO 2 can instead drive LFO 1's rate
-or depth for cascaded, derivative modulation. The modulation scope draws
+4 bars, ppq-locked to the DAW bar). Every knob with a range
+on an effect is a target, as are the master section's and every
+effect's output knobs; `lfoTargets()` lists them and the menu groups them by
+effect. At full depth an LFO moves a knob by up to half its travel either way,
+and a note length between half and double, without steps (a few frequency and
+level targets have ranges of their own, in `LfoEngine.h`). LFO 2 can instead
+drive LFO 1's rate or depth for cascaded, derivative modulation. The modulation scope draws
 both LFOs over the bar from the real coupled math, so when LFO 2 warps
 LFO 1's rate you watch the trace warp exactly as it sounds. The Modulator's
 SYNC selector locks its ring-mod frequency to divisions from 1/16 to a bar.
@@ -162,7 +205,11 @@ picks the grid edits snap to: 1/4, 1/8, 1/8 triplet, 1/16, 1/16 triplet or
 1/32, counted from each bar line (so a 1/4 grid in 7/8 still starts on every
 downbeat, and the bar's last cell is shorter), or Off, which
 places starts and ends on any tick (a dropped chip or a click still makes
-a 1/16, resizes stop at 1/64, and the arrow keys nudge by 1/64). While
+a 1/16, resizes stop at 1/64, and the arrow keys nudge by 1/64). Off also
+frees the effects' note-length knobs (`NoteLengthParameter`): they take any
+length between their notes and show it in ms at the current tempo. The value
+is still a share of the beat, so it follows tempo changes; with Snap on, the
+nearest note is what plays. While
 drawing or resizing, a tag shows the region's length as a note value and
 in ms (e.g. "3/32 · 94 ms"; lengths that aren't a note value show only the
 time). In Loop mode the lane spans the pattern,

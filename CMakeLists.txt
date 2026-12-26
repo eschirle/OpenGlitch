@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 # x-release-please-start-version
 project(OpenGlitch
     VERSION 1.0.0
-    DESCRIPTION "Open-source port of dblue Glitch 1.3 (Pure Data + hvcc + JUCE)"
+    DESCRIPTION "Open-source port of dblue Glitch 1.3 (C++ effects + Pure Data + JUCE)"
     LANGUAGES C CXX)
 # x-release-please-end
 
@@ -153,7 +153,7 @@ set(OPENGLITCH_PRODUCT_NAME "GlitchGye")
 
 juce_add_plugin(OpenGlitch
     PRODUCT_NAME "${OPENGLITCH_PRODUCT_NAME}"
-    COMPANY_NAME "OpenGlitch Project"
+    COMPANY_NAME "Gyes Productions"
     BUNDLE_ID com.openglitch.glitchgye
     PLUGIN_MANUFACTURER_CODE OpGl
     PLUGIN_CODE Ggye
@@ -271,13 +271,18 @@ if(OPENGLITCH_BUILD_TOOLS)
     # Listening harness: renders the demo pattern and each effect solo to
     # WAVs (build/renders/) for manual A/B against the original Glitch 1.3.
     juce_add_console_app(OpenGlitchRender PRODUCT_NAME "OpenGlitchRender")
-    target_sources(OpenGlitchRender PRIVATE tools/RenderDemos.cpp)
-    target_include_directories(OpenGlitchRender PRIVATE tests)
+    target_sources(OpenGlitchRender PRIVATE
+        tools/RenderDemos.cpp
+        src/PluginProcessor.cpp
+        src/PluginEditor.cpp)
+    target_include_directories(OpenGlitchRender PRIVATE src)
     target_compile_definitions(OpenGlitchRender PRIVATE
         JUCE_WEB_BROWSER=0
-        JUCE_USE_CURL=0)
+        JUCE_USE_CURL=0
+        OPENGLITCH_VERSION="${PROJECT_VERSION}")
     target_link_libraries(OpenGlitchRender PRIVATE
         OpenGlitchDSP
+        OpenGlitchAssets
         juce::juce_audio_utils
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
@@ -300,6 +305,7 @@ if(OPENGLITCH_BUILD_TESTS)
     juce_add_console_app(OpenGlitchTests PRODUCT_NAME "OpenGlitchTests")
     target_sources(OpenGlitchTests PRIVATE
         tests/DspEngineTests.cpp
+        tests/Glitch2EngineTests.cpp
         tests/LfoEngineTests.cpp
         tests/RegionsTests.cpp
         tests/HostSimTests.cpp
