@@ -1,0 +1,131 @@
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to build
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - linux
+          - macos
+          - windows
+  # The release workflow calls this one after every merge to main.
+  workflow_call:
+    inputs:
+      platform:
+        description: Platform to build (all, linux, macos or windows)
+        default: all
+        type: string
+      ref:
+        description: Tag, branch or commit to build. Defaults to the one that started the run.
+        default: ''
+        type: string
+
+# Starting a manual build again replaces the one in progress. Builds of main
+# each get their own group, so that nothing cancels a release.
+concurrency:
+  group: build-${{ github.event_name == 'workflow_dispatch' && format('{0}-{1}', github.ref, inputs.platform) || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plugin:
+    name: Plugin (${{ matrix.platform }})
+    # Linux is pinned: ubuntu-latest moved to 26.04 (GCC 15.2), where three Heavy
+    # DSP tests fail (crusher levels, gate crossfade, stretcher scrub) that pass
+    # with Clang on x64 SSE4.1. Unpin once GCC 15 is sorted out.
+    # macOS uses Intel because this repo's macos-latest (arm64) jobs stopped being
+    # given a runner in December 2026. The build is still universal, but the tests
+    # only run its x86_64 half.
+    runs-on: ${{ fromJSON('{"linux":"ubuntu-24.04","macos":"macos-15-intel","windows":"windows-latest"}')[matrix.platform] }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(inputs.platform == 'all' && '["linux", "macos", "windows"]' || format('["{0}"]', inputs.platform)) }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build xvfb \
+            libasound2-dev libfreetype-dev libfontconfig1-dev \
+            libx11-dev libxcomposite-dev libxcursor-dev libxext-dev \
+            libxinerama-dev libxrandr-dev libxrender-dev \
+            libglu1-mesa-dev mesa-common-dev
+
+      - name: Configure
+        run: |
+          case "$RUNNER_OS" in
+            Linux) flags=(-G Ninja) ;;
+            macOS) flags=(-G Ninja "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13) ;;
+            # No -G on Windows: the runner image decides the Visual Studio
+            # version, so a pinned generator string can't go stale.
+            Windows) flags=() ;;
+          esac
+          cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DOPENGLITCH_BUILD_TESTS=ON \
+            -DOPENGLITCH_INSTALL_PLUGIN=OFF \
+            "${flags[@]}"
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ctest --test-dir build -C Release --output-on-failure
+          else
+            ctest --test-dir build -C Release --output-on-failure
+          fi
+
+      - name: Check architectures
+        if: runner.os == 'macOS'
+        run: |
+          for bundle in VST3/GlitchGye.vst3 AU/GlitchGye.component Standalone/GlitchGye.app; do
+            lipo "build/OpenGlitch_artefacts/Release/$bundle/Contents/MacOS/GlitchGye" -verify_arch arm64 x86_64
+          done
+
+      - name: pluginval
+        run: |
+          curl -fsSL --retry 3 -o pluginval.zip \
+            "https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_${RUNNER_OS}.zip"
+          # The Windows image's Git Bash has no unzip; CMake's tar reads zips.
+          # Linux/macOS keep unzip, which restores the .app's exec bits.
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            mkdir -p pluginval-bin && (cd pluginval-bin && cmake -E tar xf ../pluginval.zip)
+          else
+            unzip -q -o pluginval.zip -d pluginval-bin
+          fi
+          case "$RUNNER_OS" in
+            Linux)   pluginval=(xvfb-run -a pluginval-bin/pluginval) ;;
+            macOS)   pluginval=(pluginval-bin/pluginval.app/Contents/MacOS/pluginval) ;;
+            Windows) pluginval=(pluginval-bin/pluginval.exe) ;;
+          esac
+          "${pluginval[@]}" --strictness-level 5 --skip-gui-tests \
+            --validate build/OpenGlitch_artefacts/Release/VST3/GlitchGye.vst3
+
+      - name: Package
+        run: cmake --build build --config Release --target openglitch_package
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: GlitchGye-${{ matrix.platform }}
+          path: build/GlitchGye-v*.zip
+          if-no-files-found: error
