@@ -1,9 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
 
+# x-release-please-start-version
 project(OpenGlitch
     VERSION 1.0.0
     DESCRIPTION "Open-source port of dblue Glitch 1.3 (C++ effects + Pure Data + JUCE)"
     LANGUAGES C CXX)
+# x-release-please-end
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -189,7 +191,7 @@ target_link_libraries(OpenGlitch
 
 # ---------------------------------------------------------------------------
 # Release packaging: stage the built formats and zip them under a versioned
-# name — the same name CI publishes on tags.
+# name — the same name CI publishes in releases.
 #   cmake --build build --target openglitch_package
 # ---------------------------------------------------------------------------
 if(APPLE)

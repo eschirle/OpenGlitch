@@ -279,9 +279,18 @@ every platform.
 
 ## CI and releases
 
-GitHub Actions builds the full matrix — Linux (VST3, LV2, Standalone),
-macOS (VST3, AU, Standalone, arm64+x86_64 universal), Windows (VST3,
-Standalone) — runs ctest and pluginval on every push, and packages each
-platform with the `openglitch_package` CMake target. Pushing a `v*` tag
-publishes the zips as a GitHub release; the tag must match
-`project(VERSION)` in CMakeLists.txt or the release job fails.
+`build.yaml` builds Linux (VST3, LV2, Standalone), macOS (VST3, AU,
+Standalone, arm64+x86_64 universal) and Windows (VST3, Standalone), runs
+ctest and pluginval, and packages each platform with the
+`openglitch_package` CMake target. Feature branches and pull requests don't
+build on their own: start one from Actions → Build → Run workflow, for all
+platforms or just one, or with `gh workflow run build.yaml --ref <branch>`.
+
+`release.yaml` runs that build on every merge to main. It also runs
+[release-please](https://github.com/googleapis/release-please), which keeps
+a release pull request open with the next version and the changelog, worked
+out from commit messages: `fix:` is a patch, `feat:` a minor version, and
+`feat!:` a major one. Merging that pull request tags the version, creates the
+GitHub release and attaches the zips. Squash-merge pull requests, so that
+their titles become those messages. release-please also updates
+`project(VERSION)` in CMakeLists.txt, so don't change it by hand.

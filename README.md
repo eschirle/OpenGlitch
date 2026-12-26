@@ -1,6 +1,6 @@
 # GlitchGye
 
-[![CI](https://github.com/eschirle/OpenGlitch/actions/workflows/ci.yml/badge.svg)](https://github.com/eschirle/OpenGlitch/actions/workflows/ci.yml)
+[![Release](https://github.com/eschirle/OpenGlitch/actions/workflows/release.yaml/badge.svg)](https://github.com/eschirle/OpenGlitch/actions/workflows/release.yaml)
 
 ![GlitchGye UI](docs/screenshot.png)
 
@@ -106,7 +106,7 @@ xattr -cr GlitchGye.vst3 GlitchGye.component GlitchGye.app
 
 Requirements: CMake ≥ 3.22, a C++17 compiler, Python ≥ 3.9, and on Linux
 the usual JUCE dev packages (ALSA, X11, freetype, fontconfig — the exact
-apt list is in [.github/workflows/ci.yml](.github/workflows/ci.yml)).
+apt list is in [.github/workflows/build.yaml](.github/workflows/build.yaml)).
 
 ```sh
 cmake -B build -DCMAKE_BUILD_TYPE=Release
